@@ -1,0 +1,21 @@
+// Based on user CST and NEO Dock 31004 Rev1.4 schematic pp6-9,18-19.
+// PMOD0 J9, schematic numbering (not standard PMOD logical numbering).
+IO_LOC "sys_clk" V22;
+IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC "key_reset_n" AA13;
+IO_PORT "key_reset_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+// J9 physical schematic pin7, PMOD0_IO4.
+IO_LOC "mpr_scl" P16;
+IO_PORT "mpr_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+// J9 physical schematic pin8, PMOD0_IO5.
+IO_LOC "mpr_sda" R17;
+IO_PORT "mpr_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+// J9 physical schematic pin5, PMOD0_IO6.
+IO_LOC "mpr_irq_n" R18;
+IO_PORT "mpr_irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+// FPGA TX -> onboard BL616 RX -> USB serial. Same TX on 31002 and 31004.
+IO_LOC "uart_tx_out" U15;
+IO_PORT "uart_tx_out" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+// V05: independently running onboard WS2812 status/heartbeat, confirmed J16.
+IO_LOC "rgb_out" J16;
+IO_PORT "rgb_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
