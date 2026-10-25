@@ -1,72 +1,76 @@
 `timescale 1ns/1ps
-// ui_control.v：根据旋钮操作，保存当前音色和总音量。
-// 使用 Verilog-2001；阅读时先看端口，再看下面唯一的 always 块。
+// ui_control.v：独立按钮控制音色，旋转编码器控制总音量。
+// Verilog-2001；两组设置由两个独立always块保存，可以同时操作。
 //
-// 【第一版操作约定】
-// 按下一次：方波、三角波之间切换。
-// 正向转一步：总音量加1；反向转一步：总音量减1。
-// 音量范围0～127，到边界后保持，绝不回绕。
-// 默认方波、音量96；可通过参数修改复位后的初始设置。
+// 【操作与物理设备分工】
+// 音色按钮按下一次：方波、三角波之间切换。
+// 编码器正向转一步：总音量加1；反向转一步：总音量减1。
+// 编码器自带按压开关不承担音色切换；未分配功能时可在顶层不使用。
+// 音量范围0～127，到达边界后保持，默认方波、音量96。
 //
-// 【上游接口】
-// step_up   接 quadrature_input.step_up。
-// step_down 接 quadrature_input.step_down。
-// sw_press  接 encoder_switch.press，不能接持续按住状态 held 或原始引脚。
-// 三个输入都必须是同一 clk 域内的单周期事件，底层已经完成读取和消抖。
-// 连续两拍为1代表两次操作；本模块不再做边沿检测或长按连发处理。
+// 【上游接口：都是已处理好的事件，不是原始引脚】
+// timbre_press <- 独立音色按钮经过同步、消抖、按下事件检测后的press。
+// 可另实例化一份现有encoder_switch处理这个独立按钮，不能复用旋钮SW信号。
+// volume_up   <- quadrature_input.step_up。
+// volume_down <- quadrature_input.step_down。
+// 三个输入均为同一clk域的一拍脉冲；持续按住状态held不能直接接入。
+// 输入连续两拍为1表示两次操作，本模块不额外做消抖或边沿检测。
 //
-// 【输出与后续对接】
-// timbre_sel：0方波，1三角波，供新版 poly_voice_square 使用。
-// master_volume：只输出音量设置；后续还需音频增益模块实际缩放混音样本。
-// 总音量与各声部 velocity 力度是独立控制，不应直接互相替换。
-// 若本模块与音频模块时钟不同，需在外围做跨时钟传递；
-// 单比特音色需同步，多比特音量需可靠地整组传递，不能随意逐位同步。
-// 本模块不读取物理引脚、不指定 .cst 引脚，不包含音频、ADC 或传感器驱动。
+// 【下游接口】
+// timbre_sel：0方波，1三角波，仅送音源选择，不参与总音量计算。
+// master_volume：仅送audio_gain控制混音后的总音量，不用于选择音色。
+// 两个输出在没有相应操作时保持；不改变音高，也不替代各声部力度velocity。
+// 当前仍为两种音色。扩展时须同步加宽本模块、poly_voice_square、single_voice
+// 及顶层的选择信号，不能只改UI，否则可能被截断成1位。
+// 若控制与音频使用不同时钟，须在外围做可靠的跨时钟传递。
+// 当前单比特音色可同步，多比特音量须成组传递，不能随意逐位同步。
+// 本模块不指定物理引脚，不包含原始按钮读取、编码器解码或音频运算。
 //
-// 【同时操作与复位】
-// 按压与旋转互不排斥，同一拍可同时切音色、调音量。
-// step_up 和 step_down 同时为1时，音量保持；按压仍可正常切换音色。
-// rst_n 为低有效异步复位，优先级最高；复位时丢弃操作，恢复默认设置。
+// 【复位与同时操作】
+// rst_n低有效异步复位，复位优先于所有操作。
+// 同拍切音色和旋转可以同时生效；两个方向同拍出现只保持音量。
+//
+// 【从旧版迁移】
+// 顶层的.step_up(...)改为.volume_up(...)；.step_down(...)改为.volume_down(...)。
+// 原.sw_press(...)改为.timbre_press(...)，并改接独立音色按钮的消抖按下事件。
+// 仅改端口名不能改变物理接线，还须检查顶层按钮来源与.cst引脚分配。
 module ui_control #(
     parameter       DEFAULT_TIMBRE = 1'b0,
     parameter [6:0] DEFAULT_VOLUME = 7'd96
 ) (
-    input  wire       clk,           // 与编码器事件相同的工作时钟
-    input  wire       rst_n,         // 低有效异步复位
-    input  wire       step_up,       // 正向旋转一步的单周期事件
-    input  wire       step_down,     // 反向旋转一步的单周期事件
-    input  wire       sw_press,      // 按下一次的单周期事件
-    output reg        timbre_sel,    // 保存当前音色：0方波，1三角波
-    output reg  [6:0] master_volume  // 保存当前总音量：0～127
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire       volume_up,
+    input  wire       volume_down,
+    input  wire       timbre_press,
+    output reg        timbre_sel,
+    output reg  [6:0] master_volume
 );
+    // 音色状态只由音色按钮更新，与编码器旋转方向无关。
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            timbre_sel <= DEFAULT_TIMBRE;
+        else if (timbre_press)
+            timbre_sel <= ~timbre_sel;
+    end
+
+    // 总音量状态只由编码器旋转事件更新，与音色按钮无关。
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            // 1. 复位：回到初始设置。
-            timbre_sel    <= DEFAULT_TIMBRE;
             master_volume <= DEFAULT_VOLUME;
         end else begin
-            // 2. 按下一次就翻转音色；没有按压时，寄存器自动保持。
-            if (sw_press)
-                timbre_sel <= ~timbre_sel;
-
-            // 3. 单独处理旋转，因此按压与旋转可以在同一拍都生效。
-            case ({step_up, step_down})
+            case ({volume_up, volume_down})
                 2'b10: begin
-                    // 先检查上限，再加1，避免127加1后回绕成0。
                     if (master_volume < 7'd127)
                         master_volume <= master_volume + 7'd1;
                 end
                 2'b01: begin
-                    // 先检查下限，再减1，避免0减1后回绕成127。
                     if (master_volume > 7'd0)
                         master_volume <= master_volume - 7'd1;
                 end
-                default: begin
-                    // 00：没有旋转；11：方向冲突。两种情况均保持音量。
-                    master_volume <= master_volume;
-                end
+                // 00没有旋转、11方向冲突：均保持音量。
+                default: master_volume <= master_volume;
             endcase
         end
     end
 endmodule
-
