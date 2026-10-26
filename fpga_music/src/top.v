@@ -1,0 +1,232 @@
+`timescale 1ns/1ps
+// ============================================================================
+// MPR121 -> 12 keys -> VOICE_COUNT voices -> square + velocity + ADSR -> PT8211.
+// Target: Tang Mega 138K NEO Dock 31004, external 50 MHz on V22.
+// Main source snapshot: 86ab3dce1fc79ff9641aa8c3dc00192ee5edf02c.
+// All internal sequential logic uses sys_clk; HP_BCK is an output, NOT a clock.
+// No Gowin_OSC/PLL/CLKDIV IP required. Add only files listed in sources.f.
+// Fractional clock enable gives AVERAGE Fs=48000, BCK=1.536 MHz at 50 MHz.
+// BCK half-period is 16 or 17 sys_clk cycles (320/340 ns); this has clock jitter.
+// This is a first integration implementation, not a low-jitter audio clock source.
+// PT8211 uses 16-bit LSB/right-justified words, NOT standard I2S one-bit delay.
+// Both channels carry the same mono mix. PA_EN is LOW for amplifier ON.
+//
+// One MPR121, ADDR=GND (0x5A). Fixed per-key velocity; no dual-position sensing.
+// ELE0..11 -> MIDI BASE_NOTE..BASE_NOTE+11. Default C4..B4.
+// Existing audio_drive.v / poly_voice_square.v remain unchanged but unused here.
+// This top integrates ADSR before mixing; the old mixer has no envelope input.
+// 2026-10-25: sequential voice allocator replaces the long combinational chain.
+// ============================================================================
+module top #(
+    parameter integer VOICE_COUNT = 4,       // power of two: 1/2/4/8/16/32
+    parameter integer BASE_NOTE = 60,
+    parameter integer FIXED_VELOCITY = 96,
+    parameter integer ATTACK_MS = 10,        // 上升时间
+    parameter integer MAX_LEVEL = 65535,     // 包络峰值
+    parameter integer DECAY_MS = 100,        // 下降到保持值的时间
+    parameter integer SUSTAIN_LEVEL = 40000, // 保持值
+    parameter integer RELEASE_MS = 150       // 松开后的释放时间
+)(
+    input  wire sys_clk,
+    input  wire key_reset_n, // AA13, active LOW. Not old active-high rst/F4.
+    inout  wire mpr_scl,
+    inout  wire mpr_sda,
+    input  wire mpr_irq_n,   // observed only; mpr121_ctrl polls, does not use IRQ
+    input wire button_vibrato_s,
+    input wire enc_a, // 接编码器 CLK
+    input wire enc_b, // 接编码器 DT
+    output wire HP_BCK,
+    output wire HP_WS,
+    output wire HP_DIN,
+    output wire PA_EN,
+    output wire rgb_out,
+    output wire uart_tx_out
+);
+    localparam integer CLK_HZ = 50000000;
+    localparam integer SAMPLE_RATE = 48000; // must match note_to_freq_word table
+
+    // ~1.31 ms power-up reset; asynchronous button assertion, synchronous release.
+    // Initial values map to FPGA power-up registers, as in the existing test tops.
+    reg [15:0] por_count = 0;
+    reg [1:0] reset_sync = 0;
+    reg [1:0] irq_sync = 2'b11;
+    wire power_ready = &por_count;
+    wire rst_n = reset_sync[1];
+    always @(posedge sys_clk) begin
+        if (!power_ready) por_count <= por_count + 1'b1;
+        irq_sync <= {irq_sync[0], mpr_irq_n};
+    end
+    always @(posedge sys_clk or negedge key_reset_n) begin
+        if (!key_reset_n) reset_sync <= 0;
+        else if (!power_ready) reset_sync <= 0;
+        else reset_sync <= {reset_sync[0], 1'b1};
+    end
+
+    wire [11:0] touch_state;
+    wire touch_valid, sensor_ready, sensor_error;
+    wire [3:0] sensor_error_code;
+    wire [7:0] sensor_error_register;
+    mpr121_ctrl #(
+        .CLK_HZ(CLK_HZ), .I2C_HZ(100000), .DEVICE_ADDR(7'h5A)
+    ) u_sensor (
+        .clk(sys_clk), .rst_n(rst_n), .scl(mpr_scl), .sda(mpr_sda),
+        .touch_state(touch_state), .touch_valid(touch_valid),
+        .ready(sensor_ready), .error(sensor_error),
+        .error_code(sensor_error_code), .error_register(sensor_error_register)
+    );
+
+    wire [11:0] key_gate, key_on, key_off;
+    wire key_event_valid;
+    wire [83:0] key_notes, key_velocities;
+    touch_note_mapper #(
+        .BASE_NOTE(BASE_NOTE), .FIXED_VELOCITY(FIXED_VELOCITY)
+    ) u_mapper (
+        .clk(sys_clk), .rst_n(rst_n), .touch_state(touch_state),
+        .touch_valid(touch_valid), .sensor_ready(sensor_ready),
+        .sensor_error(sensor_error), .note_gate(key_gate),
+        .note_on(key_on), .note_off(key_off), .event_valid(key_event_valid),
+        .note_ids(key_notes), .velocities(key_velocities)
+    );
+
+    // Fault/initialization mutes the PA and clears the complete audio path.
+    // Sensor and UART continue to run so a failure is visible.
+    wire audio_rst_n = rst_n && sensor_ready && !sensor_error;
+    assign PA_EN = !audio_rst_n;
+    wire [VOICE_COUNT-1:0] voice_gate, voice_trigger, voice_active;
+    wire [VOICE_COUNT*7-1:0] voice_notes, voice_velocities;
+    music_voice_allocator #(.VOICE_COUNT(VOICE_COUNT)) u_allocator (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .event_valid(key_event_valid), .key_gate(key_gate), .key_on(key_on),
+        .key_notes(key_notes), .key_velocities(key_velocities),
+        .env_active(voice_active), .voice_gate(voice_gate),
+        .voice_trigger(voice_trigger), .voice_notes(voice_notes),
+        .voice_velocities(voice_velocities)
+    );
+
+    wire sample_ce;
+    wire signed [15:0] mixed_sample;
+    wire mixed_valid;
+    music_poly_square_adsr #(
+        .VOICE_COUNT(VOICE_COUNT), .SAMPLE_RATE(SAMPLE_RATE),
+        .ATTACK_MS(ATTACK_MS), .MAX_LEVEL(MAX_LEVEL),
+        .DECAY_MS(DECAY_MS), .SUSTAIN_LEVEL(SUSTAIN_LEVEL),
+        .RELEASE_MS(RELEASE_MS)
+    ) u_engine (
+        .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
+        .note_gate(voice_gate), .note_trigger(voice_trigger),
+        .note_ids(voice_notes), .velocities(voice_velocities),
+        .voice_active(voice_active),
+        .sample_out(mixed_sample), .sample_valid(mixed_valid)
+    );
+    wire vibrato_held;
+    wire signed [15:0] vibrato_sample;
+    wire vibrato_valid;
+    wire vibrato_ready;
+    wire vibrato_overrun;
+
+    button_event #(
+        .DEBOUNCE_CYCLES(250000), // 50MHz 下约5ms
+        .PRESSED_LEVEL(1'b0)     // 按下低电平、松开高电平
+    ) u_vibrato_button (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .button_in(button_vibrato_s),
+        .held(vibrato_held),
+        .press_event(),
+        .release_event()
+    );
+
+    audio_vibrato #(
+        .SAMPLE_RATE(48000),
+        .VIBRATO_RATE_MILLIHZ(6000), // 速度：6Hz
+        .DEPTH_SAMPLES(24)          // 深度：默认约±22音分
+    ) u_vibrato (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .sample_in(mixed_sample),
+        .sample_in_valid(mixed_valid),
+        .vibrato_enable(vibrato_held),
+        .sample_in_ready(vibrato_ready),
+        .sample_out(vibrato_sample),
+        .sample_out_valid(vibrato_valid),
+        .overrun(vibrato_overrun)
+    );
+    wire volume_up;
+    wire volume_down;
+    wire [6:0] master_volume;
+
+    wire signed [15:0] volume_sample;
+    wire volume_valid;
+
+    // 编码器旋转方向识别，内部包含同步和滤波。
+    quadrature_input #(
+        .FILTER_CYCLES(2500),     // 50MHz 下约 50us
+        .TRANSITIONS_PER_STEP(4), // 沿用仓库测试模块的设置
+        .REVERSE(0)              // 方向反了就改成1
+    ) u_volume_encoder (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .a(enc_a),
+        .b(enc_b),
+
+        .ab(),
+        .step_up(volume_up),
+        .step_down(volume_down),
+        .position(),
+        .up_count(),
+        .down_count(),
+        .invalid_count()
+    );
+
+    // 正转增加，反转减小。
+    volume_control #(
+        .DEFAULT_VOLUME(7'd96),
+        .VOLUME_STEP(7'd4)        // 调小更精细，调大变化更快
+    ) u_volume_control (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .volume_up(volume_up),
+        .volume_down(volume_down),
+        .master_volume(master_volume)
+    );
+
+    // 颤音之后调整总音量。
+    audio_gain u_audio_gain (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .sample_in(vibrato_sample),
+        .sample_in_valid(vibrato_valid),
+        .master_volume(7'd127), // 临时固定最大音量
+        .sample_out(volume_sample),
+        .sample_out_valid(volume_valid) 
+    );
+    music_pt8211_tx #(.CLK_HZ(CLK_HZ), .SAMPLE_RATE(SAMPLE_RATE)) u_dac (
+        .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
+        .idata(mixed_sample), .idata_valid(mixed_valid),
+        .bck(HP_BCK), .ws(HP_WS), .din(HP_DIN)
+    );
+
+    // Existing status_rgb is timed for 50 MHz; GRB byte order, low brightness.
+    // Red=fault, blue=initializing, green=ready, purple=key held.
+    wire [23:0] rgb_color = sensor_error ? 24'h000800 :
+        !sensor_ready ? 24'h000008 :
+        (|key_gate) ? 24'h000808 : 24'h080000;
+    status_rgb u_rgb (.clk(sys_clk), .rst_n(rst_n), .grb(rgb_color), .pin(rgb_out));
+    music_status_report #(.CLK_HZ(CLK_HZ)) u_report (
+        .clk(sys_clk), .rst_n(rst_n), .ready(sensor_ready), .error(sensor_error),
+        .error_code(sensor_error_code), .touch(touch_state),
+        .irq_n(irq_sync[1]), .tx(uart_tx_out)
+    );
+
+`ifndef SYNTHESIS
+    initial begin
+        if (VOICE_COUNT < 1 || VOICE_COUNT > 32 ||
+            (VOICE_COUNT & (VOICE_COUNT-1)) != 0)
+            $fatal(1, "VOICE_COUNT must be 1/2/4/8/16/32");
+        if (SUSTAIN_LEVEL < 0 || SUSTAIN_LEVEL > MAX_LEVEL ||
+            MAX_LEVEL < 0 || MAX_LEVEL > 65535 ||
+            ATTACK_MS < 0 || DECAY_MS < 0 || RELEASE_MS < 0)
+            $fatal(1, "Invalid ADSR parameters");
+    end
+`endif
+endmodule
