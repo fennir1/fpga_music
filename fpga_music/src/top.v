@@ -21,11 +21,7 @@ module top #(
     parameter integer VOICE_COUNT = 4,       // power of two: 1/2/4/8/16/32
     parameter integer BASE_NOTE = 60,
     parameter integer FIXED_VELOCITY = 96,
-    parameter integer ATTACK_MS = 10,        // 上升时间
-    parameter integer MAX_LEVEL = 65535,     // 包络峰值
-    parameter integer DECAY_MS = 100,        // 下降到保持值的时间
-    parameter integer SUSTAIN_LEVEL = 40000, // 保持值
-    parameter integer RELEASE_MS = 150       // 松开后的释放时间
+    parameter [6:0]   CUSTOM_BRIGHTNESS = 7'd96
 )(
     input  wire sys_clk,
     input  wire key_reset_n, // AA13, active LOW. Not old active-high rst/F4.
@@ -33,6 +29,7 @@ module top #(
     inout  wire mpr_sda,
     input  wire mpr_irq_n,   // observed only; mpr121_ctrl polls, does not use IRQ
     input wire button_vibrato_s,
+    input wire button_timbre_s,  // T18
     input wire enc_a, // 接编码器 CLK
     input wire enc_b, // 接编码器 DT
     output wire HP_BCK,
@@ -106,17 +103,48 @@ module top #(
     wire sample_ce;
     wire signed [15:0] mixed_sample;
     wire mixed_valid;
-    music_poly_square_adsr #(
-        .VOICE_COUNT(VOICE_COUNT), .SAMPLE_RATE(SAMPLE_RATE),
-        .ATTACK_MS(ATTACK_MS), .MAX_LEVEL(MAX_LEVEL),
-        .DECAY_MS(DECAY_MS), .SUSTAIN_LEVEL(SUSTAIN_LEVEL),
-        .RELEASE_MS(RELEASE_MS)
-    ) u_engine (
+    wire timbre_press;
+    wire [2:0] timbre_sel;
+    button_event #(
+        .DEBOUNCE_CYCLES(250000),
+        .PRESSED_LEVEL(1'b1)
+    ) u_timbre_button (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .button_in(button_timbre_s),
+        .held(), .press_event(timbre_press), .release_event()
+    );
+    timbre_control #(.DEFAULT_TIMBRE(3'd0)) u_timbre_control (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .timbre_press(timbre_press), .timbre_sel(timbre_sel)
+    );
+
+    // The allocator outputs note IDs; the new poly engine expects phase steps.
+    wire [VOICE_COUNT*32-1:0] voice_freq_words;
+    genvar voice_index;
+    generate
+        for (voice_index=0; voice_index<VOICE_COUNT;
+             voice_index=voice_index+1) begin : g_note_frequency
+            note_to_freq_word u_note_frequency (
+                .note_id(voice_notes[voice_index*7 +: 7]),
+                .freq_word(voice_freq_words[voice_index*32 +: 32])
+            );
+        end
+    endgenerate
+
+    // Each instrument_voice applies its own envelope and velocity before mixing.
+    // voice_gate must be the physical gate, not voice_gate | voice_active.
+    wire [VOICE_COUNT-1:0] synth_voice_busy;
+    wire synth_busy, synth_overrun, synth_alignment_error;
+    poly_voice_square #(.VOICE_COUNT(VOICE_COUNT)) u_engine (
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
-        .note_ids(voice_notes), .velocities(voice_velocities),
-        .voice_active(voice_active),
-        .sample_out(mixed_sample), .sample_valid(mixed_valid)
+        .freq_words(voice_freq_words), .velocities(voice_velocities),
+        .timbre_sel(timbre_sel), .custom_brightness(CUSTOM_BRIGHTNESS),
+        .voice_active(voice_active), .voice_busy(synth_voice_busy),
+        .busy(synth_busy), .overrun(synth_overrun),
+        .alignment_error(synth_alignment_error),
+        .sample_out(mixed_sample), .sample_valid(mixed_valid),
+        .voice_samples_debug(), .voice_valid_debug()
     );
     wire vibrato_held;
     wire signed [15:0] vibrato_sample;
@@ -224,10 +252,7 @@ module top #(
         if (VOICE_COUNT < 1 || VOICE_COUNT > 32 ||
             (VOICE_COUNT & (VOICE_COUNT-1)) != 0)
             $fatal(1, "VOICE_COUNT must be 1/2/4/8/16/32");
-        if (SUSTAIN_LEVEL < 0 || SUSTAIN_LEVEL > MAX_LEVEL ||
-            MAX_LEVEL < 0 || MAX_LEVEL > 65535 ||
-            ATTACK_MS < 0 || DECAY_MS < 0 || RELEASE_MS < 0)
-            $fatal(1, "Invalid ADSR parameters");
+
     end
 `endif
 endmodule
