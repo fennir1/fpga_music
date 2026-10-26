@@ -126,7 +126,7 @@ module top #(
 
     button_event #(
         .DEBOUNCE_CYCLES(250000), // 50MHz 下约5ms
-        .PRESSED_LEVEL(1'b0)     // 按下低电平、松开高电平
+        .PRESSED_LEVEL(1'b1)     // 按下低电平、松开高电平
     ) u_vibrato_button (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
@@ -196,18 +196,19 @@ module top #(
         .rst_n(audio_rst_n),
         .sample_in(vibrato_sample),
         .sample_in_valid(vibrato_valid),
-        .master_volume(7'd127), // 临时固定最大音量
+        .master_volume(master_volume), // 临时固定最大音量
         .sample_out(volume_sample),
         .sample_out_valid(volume_valid) 
     );
     music_pt8211_tx #(.CLK_HZ(CLK_HZ), .SAMPLE_RATE(SAMPLE_RATE)) u_dac (
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
-        .idata(mixed_sample), .idata_valid(mixed_valid),
+        .idata(volume_sample), .idata_valid(volume_valid),
         .bck(HP_BCK), .ws(HP_WS), .din(HP_DIN)
     );
 
     // Existing status_rgb is timed for 50 MHz; GRB byte order, low brightness.
     // Red=fault, blue=initializing, green=ready, purple=key held.
+    
     wire [23:0] rgb_color = sensor_error ? 24'h000800 :
         !sensor_ready ? 24'h000008 :
         (|key_gate) ? 24'h000808 : 24'h080000;
