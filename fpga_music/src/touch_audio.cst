@@ -13,7 +13,13 @@ IO_LOC "mpr_irq_n" R18;
 IO_PORT "mpr_irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 
 IO_LOC "button_vibrato_s" U21;
-IO_PORT "button_vibrato_s" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_PORT "button_vibrato_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_timbre_s" T18;
+IO_PORT "button_timbre_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_octave_up_s" T21;
+IO_PORT "button_octave_up_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_octave_down_s" Y21;
+IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 
 IO_LOC "enc_a" P19;
 IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
