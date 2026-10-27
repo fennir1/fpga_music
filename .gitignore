@@ -1,0 +1,8 @@
+# ---- fx_v2 本地验证目录（仿真/综合/试听材料，不随仓库上传）----
+fx_v2/sim/
+fx_v2/synth/
+fx_v2/preview/
+
+# ---- Python ----
+__pycache__/
+*.pyc
