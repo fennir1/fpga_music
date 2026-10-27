@@ -18,7 +18,7 @@
 // 2026-10-25: sequential voice allocator replaces the long combinational chain.
 // ============================================================================
 module top #(
-    parameter integer VOICE_COUNT = 4,       // power of two: 1/2/4/8/16/32
+    parameter integer VOICE_COUNT = 32,       // power of two: 1/2/4/8/16/32
     parameter integer BASE_NOTE = 60,
     parameter integer FIXED_VELOCITY = 96,
     parameter [6:0]   CUSTOM_BRIGHTNESS = 7'd96
@@ -30,6 +30,8 @@ module top #(
     input  wire mpr_irq_n,   // observed only; mpr121_ctrl polls, does not use IRQ
     input wire button_vibrato_s,
     input wire button_timbre_s,  // T18
+    input wire button_octave_up_s,    // T21：升八度
+    input wire button_octave_down_s,  // Y21：降八度
     input wire enc_a, // 接编码器 CLK
     input wire enc_b, // 接编码器 DT
     output wire HP_BCK,
@@ -63,13 +65,20 @@ module top #(
     wire touch_valid, sensor_ready, sensor_error;
     wire [3:0] sensor_error_code;
     wire [7:0] sensor_error_register;
+    wire [15:0] sensor_error_count, sensor_recovery_count;
+    wire [3:0] sensor_last_error_code;
+    wire [7:0] sensor_last_error_register;
     mpr121_ctrl #(
         .CLK_HZ(CLK_HZ), .I2C_HZ(100000), .DEVICE_ADDR(7'h5A)
     ) u_sensor (
-        .clk(sys_clk), .rst_n(rst_n), .scl(mpr_scl), .sda(mpr_sda),
+        .clk(sys_clk), .rst_n(rst_n), .scl(mpr_scl), .sda(mpr_sda), .irq_n(mpr_irq_n),
         .touch_state(touch_state), .touch_valid(touch_valid),
         .ready(sensor_ready), .error(sensor_error),
-        .error_code(sensor_error_code), .error_register(sensor_error_register)
+        .error_code(sensor_error_code), .error_register(sensor_error_register),
+        .error_count(sensor_error_count),
+    .recovery_count(sensor_recovery_count),
+    .last_error_code(sensor_last_error_code),
+    .last_error_register(sensor_last_error_register)
     );
 
     wire [11:0] key_gate, key_on, key_off;
@@ -89,14 +98,75 @@ module top #(
     // Sensor and UART continue to run so a failure is visible.
     wire audio_rst_n = rst_n && sensor_ready && !sensor_error;
     assign PA_EN = !audio_rst_n;
+        wire octave_up_press;
+    wire octave_down_press;
+
+    wire [83:0] octave_key_notes;
+    wire [11:0] octave_note_valid;
+
+    // 升八度按钮：同步、消抖，按下一次产生一个事件。
+    button_event #(
+        .DEBOUNCE_CYCLES(250000), // 50 MHz 下约 5 ms
+        .PRESSED_LEVEL(1'b1)
+    ) u_octave_up_button (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .button_in(button_octave_up_s),
+        .held(),
+        .press_event(octave_up_press),
+        .release_event()
+    );
+
+    // 降八度按钮。
+    button_event #(
+        .DEBOUNCE_CYCLES(250000),
+        .PRESSED_LEVEL(1'b1)
+    ) u_octave_down_button (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .button_in(button_octave_down_s),
+        .held(),
+        .press_event(octave_down_press),
+        .release_event()
+    );
+
+    // 接在 mapper 与 allocator 之间。
+    octave_control #(
+        .MIN_OCTAVE(-2),
+        .MAX_OCTAVE(2),
+        .DEFAULT_OCTAVE(0)
+    ) u_octave_control (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .up_event(octave_up_press),
+        .down_event(octave_down_press),
+        .note_ids_in(key_notes),
+        .note_ids_out(octave_key_notes),
+        .octave_offset(),
+        .octave_changed(),
+        .at_min(),
+        .at_max(),
+        .note_valid(octave_note_valid),
+        .range_error()
+    );
     wire [VOICE_COUNT-1:0] voice_gate, voice_trigger, voice_active;
     wire [VOICE_COUNT*7-1:0] voice_notes, voice_velocities;
-    music_voice_allocator #(.VOICE_COUNT(VOICE_COUNT)) u_allocator (
-        .clk(sys_clk), .rst_n(audio_rst_n),
-        .event_valid(key_event_valid), .key_gate(key_gate), .key_on(key_on),
-        .key_notes(key_notes), .key_velocities(key_velocities),
-        .env_active(voice_active), .voice_gate(voice_gate),
-        .voice_trigger(voice_trigger), .voice_notes(voice_notes),
+        music_voice_allocator #(
+        .VOICE_COUNT(VOICE_COUNT)
+    ) u_allocator (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+
+        .event_valid(key_event_valid),
+        .key_gate(key_gate),
+        .key_on(key_on & octave_note_valid),
+        .key_notes(octave_key_notes),
+        .key_velocities(key_velocities),
+
+        .env_active(voice_active),
+        .voice_gate(voice_gate),
+        .voice_trigger(voice_trigger),
+        .voice_notes(voice_notes),
         .voice_velocities(voice_velocities)
     );
 
@@ -135,7 +205,7 @@ module top #(
     // voice_gate must be the physical gate, not voice_gate | voice_active.
     wire [VOICE_COUNT-1:0] synth_voice_busy;
     wire synth_busy, synth_overrun, synth_alignment_error;
-    poly_voice_square #(.VOICE_COUNT(VOICE_COUNT)) u_engine (
+    poly_voice_square #(.VOICE_COUNT(VOICE_COUNT),.VOICES_PER_ENGINE(4)) u_engine (
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
         .freq_words(voice_freq_words), .velocities(voice_velocities),
@@ -241,10 +311,16 @@ module top #(
         !sensor_ready ? 24'h000008 :
         (|key_gate) ? 24'h000808 : 24'h080000;
     status_rgb u_rgb (.clk(sys_clk), .rst_n(rst_n), .grb(rgb_color), .pin(rgb_out));
-    music_status_report #(.CLK_HZ(CLK_HZ)) u_report (
-        .clk(sys_clk), .rst_n(rst_n), .ready(sensor_ready), .error(sensor_error),
+    music_status_report #(.CLK_HZ(CLK_HZ), .EXTENDED_DIAG(1)) u_report (
+        .clk(sys_clk), .rst_n(rst_n),
+        .ready(sensor_ready), .error(sensor_error),
         .error_code(sensor_error_code), .touch(touch_state),
-        .irq_n(irq_sync[1]), .tx(uart_tx_out)
+        .irq_n(irq_sync[1]),
+        .error_count(sensor_error_count),
+        .recovery_count(sensor_recovery_count),
+        .last_error_code(sensor_last_error_code),
+        .last_error_register(sensor_last_error_register),
+        .tx(uart_tx_out)
     );
 
 `ifndef SYNTHESIS
