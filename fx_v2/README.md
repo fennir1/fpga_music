@@ -207,7 +207,7 @@ C:\Users\gzgz5\anaconda3\python.exe make_compare.py
    数字侧的 `slider_driver` 逻辑可以复用。这个需要和硬件队友确认具体引脚/ bank。
 3. **模式按键**：`next_event` 需要一个已经消抖的按键 `press_event`。注意 `top.v` 里 T18 已经接给音色按键 `button_timbre_s`（虽然 `touch_audio.cst` 目前还没约束 T18），**不能**再拿来当效果器模式键。需要另找一个空闲按键，或用编码器的 SW 按下信号；这个要和硬件队友确认。
 4. **资源评估**：v2 目前有 3 个效果引擎和约 15 条延迟线。Tang Mega 138K 的 BSRAM/DSP 足够，但接主工程前仍建议跑一次 Gowin 综合，确认 BSRAM 推断和时序。
-5. **旧文件保留**：`fpga_music/src/` 下的 v1 效果器暂时不动，方便 A/B。
+5. **v1 效果器已删除**：原先根目录的 `audio_effects.v` / `audio_reverb.v` / `audio_chorus.v` / `audio_delay.v` / `effect_control.v` 没有任何模块实例化，属于死代码，已从仓库移除。需要 A/B 时从 git 历史取回。
 
 ## 9. 参数调音入口
 
