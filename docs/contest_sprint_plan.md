@@ -15,13 +15,13 @@
 
 | # | 项目 | 状态 | 仓库证据 / 缺口 |
 |---|---|---|---|
-| 1 | 两路传感器采集 | 半 | MPR121 已接 top；压力链路（`pressure_adc_driver.v` 等 5 个文件在仓库根目录）未进 `sources.f`/top；滑杆驱动已提交，但 `slider_test_top.v` 引用的 `slider_report` 不在仓库里，**当前无法编译**，也没有 `.cst` |
+| 1 | 两路传感器采集 | 半 | MPR121 已接 top；压力链路（`pressure_adc_driver.v` 等 5 个文件在仓库根目录）未进 top，但 `controls/velocity_bank.v` 已完成并通过 TB（`docs/velocity_handoff.md`），只差 ADC 前端与顶层接线；滑杆驱动已提交，但 `slider_test_top.v` 引用的 `slider_report` 不在仓库里，**当前无法编译**，也没有 `.cst` |
 | 2 | 实时合成、多路算法 | 完成 | `poly_voice_square` → `instrument_voice_shared`，方波/三角/加法，6 音色，逐样本 |
 | 3 | 4 复音 / 32 复音 | 4 完成；32 放弃 | 4 声部整机 PnR 通过（见第 3 节）；32 声部综合 49,822 LUT / 151 BSRAM / 107 DSP，PnR 57 分钟卡在 70%。扩展到“单音加法分量 ≥32”已达成 |
 | 4 | 延迟 ≤10 / ≤5 ms | 未实测 | 代码估算 3–4 ms；MPR121 每 2 ms 轮询带来最多 2 ms 随机抖动，`mpr_irq_n` 只接进来观测、没用于触发 |
-| 5 | ≥3 维表情 | 未完成 | 键位算 1 维；颤音只有开关；力度固定 96；无弯音/滑杆 |
+| 5 | ≥3 维表情 | 半 | 颤音（按钮）已有；弯音乘法器 + 三滑杆映射已写好并通过 TB（`docs/expression_handoff.md`），待顶层接线；力度捕获骨架 `velocity_bank` 通过 TB，待 ADC 前端、标定和接线；顶层目前仍是固定 96 |
 | 6 | 多音色 | 完成 | 6 种（0–5）；6 号测试音色只能由测试模式进入 |
-| 7 | 效果器 | 完成 | fx_v2 已接 top，立体声 DAC；湿度暂时固定 64，滑杆未接 |
+| 7 | 效果器 | 完成 | fx_v2 已接 top，立体声 DAC；湿度滑杆映射已写好（`performance_controls`），top 仍固定 64，待接线 |
 | 8 | HDMI 可视化 | 未开始 | — |
 | 9 | LED 曲目指引 | 未开始 | — |
 | 10 | 蓝牙 + App | 未开始 | — |

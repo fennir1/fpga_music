@@ -23,6 +23,8 @@ controls/button_event.v
 input_filter.v
 controls/timbre_control.v
 controls/performance_controls.v
+../../note_velocity_capture.v
+controls/velocity_bank.v
 audio_gain_stereo.v
 music_pt8211_tx_stereo.v
 status_rgb.v
