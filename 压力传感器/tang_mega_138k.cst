@@ -1,0 +1,10 @@
+IO_LOC "sys_clk" V22;
+IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC "uart_tx_out" U15;
+IO_PORT "uart_tx_out" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "rgb_out" J16;
+IO_PORT "rgb_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+// PMOD1 J8.7 = AA20/IOB126A; J8.8 = AA21/IOB126B.
+// ADCLRC Bank4 analog inputs: no pulls, no digital input standard.
+IO_LOC "adc_p" AA20;
+IO_LOC "adc_n" AA21;
