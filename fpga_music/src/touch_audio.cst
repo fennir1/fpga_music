@@ -1,5 +1,8 @@
 // Tang Mega 138K NEO Dock 31004 Rev1.4.
 // Sensor pins match the working MPR121 branch; audio pins checked in schematic.
+// PnR options: enable "Use SSPI as Regular IO" and "Use CPU as Regular IO".
+// U21/P19/R19 are multiplexed with SSPI/CPU; without those options Gowin
+// reports "dedicated pin (CPU/SSPI)" placement errors.
 IO_LOC "sys_clk" V22;
 IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
 IO_LOC "key_reset_n" AA13;
@@ -20,6 +23,8 @@ IO_LOC "button_octave_up_s" T21;
 IO_PORT "button_octave_up_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 IO_LOC "button_octave_down_s" Y21;
 IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_fx_s" AB13;
+IO_PORT "button_fx_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 
 IO_LOC "enc_a" P19;
 IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;

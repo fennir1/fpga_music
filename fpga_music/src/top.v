@@ -9,7 +9,8 @@
 // BCK half-period is 16 or 17 sys_clk cycles (320/340 ns); this has clock jitter.
 // This is a first integration implementation, not a low-jitter audio clock source.
 // PT8211 uses 16-bit LSB/right-justified words, NOT standard I2S one-bit delay.
-// Both channels carry the same mono mix. PA_EN is LOW for amplifier ON.
+// The synth is mono; fx_v2 widens it into a stereo pair before the DAC.
+// PA_EN is LOW for amplifier ON.
 //
 // One MPR121, ADDR=GND (0x5A). Fixed per-key velocity; no dual-position sensing.
 // ELE0..11 -> MIDI BASE_NOTE..BASE_NOTE+11. Default C4..B4.
@@ -32,6 +33,7 @@ module top #(
     input wire button_timbre_s,  // T18
     input wire button_octave_up_s,    // T21：升八度
     input wire button_octave_down_s,  // Y21：降八度
+    input wire button_fx_s,      // AB13, cycles FX mode: off/delay/reverb/chorus
     input wire enc_a, // 接编码器 CLK
     input wire enc_b, // 接编码器 DT
     output wire HP_BCK,
@@ -177,7 +179,7 @@ module top #(
     wire [2:0] timbre_sel;
     button_event #(
         .DEBOUNCE_CYCLES(250000),
-        .PRESSED_LEVEL(1'b1)
+        .PRESSED_LEVEL(1'b1)     // 板上按键内部下拉，按下为高
     ) u_timbre_button (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .button_in(button_timbre_s),
@@ -224,7 +226,7 @@ module top #(
 
     button_event #(
         .DEBOUNCE_CYCLES(250000), // 50MHz 下约5ms
-        .PRESSED_LEVEL(1'b1)     // 按下低电平、松开高电平
+        .PRESSED_LEVEL(1'b1)      // 板上按键内部下拉，按下为高
     ) u_vibrato_button (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
@@ -252,9 +254,6 @@ module top #(
     wire volume_up;
     wire volume_down;
     wire [6:0] master_volume;
-
-    wire signed [15:0] volume_sample;
-    wire volume_valid;
 
     // 编码器旋转方向识别，内部包含同步和滤波。
     quadrature_input #(
@@ -288,19 +287,71 @@ module top #(
         .master_volume(master_volume)
     );
 
-    // 颤音之后调整总音量。
-    audio_gain u_audio_gain (
+    wire signed [15:0] fx_sample_l;
+    wire signed [15:0] fx_sample_r;
+    wire fx_valid;
+    wire fx_ready;
+    wire [1:0] effect_mode;
+    wire fx_next_event;
+
+    // Effects-mode key: off -> delay -> reverb -> chorus -> off.
+    // AB13 is EX_KEY.1; same wiring as the other keys (internal pull-down,
+    // pressed = high), verified on board for T18/U21/T21/Y21.
+    button_event #(
+        .DEBOUNCE_CYCLES(250000),
+        .PRESSED_LEVEL(1'b1)
+    ) u_fx_button (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .button_in(button_fx_s),
+        .held(), .press_event(fx_next_event), .release_event()
+    );
+
+    // The synth is mono, so both effect inputs start from the same vibrato
+    // sample.  Delay/reverb/chorus then create the stereo difference.
+    //
+    // The wet slider is not wired to an ADC yet.  A fixed 50% position keeps
+    // the effect audible during bring-up; replace it with slider_driver's
+    // control_value/control_strobe when the analog front end is ready.
+    audio_effects_v2 #(
+        .DATA_W(16),
+        .INIT_CLOCKS(32768)
+    ) u_effects (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
-        .sample_in(vibrato_sample),
-        .sample_in_valid(vibrato_valid),
-        .master_volume(master_volume), // 临时固定最大音量
-        .sample_out(volume_sample),
-        .sample_out_valid(volume_valid) 
+        .sample_en(vibrato_valid),
+        .audio_in_l(vibrato_sample),
+        .audio_in_r(vibrato_sample),
+        .audio_out_l(fx_sample_l),
+        .audio_out_r(fx_sample_r),
+        .sample_valid(fx_valid),
+        .fx_ready(fx_ready),
+        .effect_mode(effect_mode),
+        .next_event(fx_next_event),
+        .fx_wet_position(7'd64),
+        .fx_wet_valid(1'b1),
+        .fx_wet_strobe(vibrato_valid)
     );
-    music_pt8211_tx #(.CLK_HZ(CLK_HZ), .SAMPLE_RATE(SAMPLE_RATE)) u_dac (
+
+    wire signed [15:0] volume_sample_l;
+    wire signed [15:0] volume_sample_r;
+    wire volume_valid;
+
+    // 效果器之后调整总音量，左右共用同一个音量值。
+    audio_gain_stereo u_audio_gain (
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
+        .sample_in_l(fx_sample_l),
+        .sample_in_r(fx_sample_r),
+        .sample_in_valid(fx_valid),
+        .master_volume(master_volume),
+        .sample_out_l(volume_sample_l),
+        .sample_out_r(volume_sample_r),
+        .sample_out_valid(volume_valid)
+    );
+    music_pt8211_tx_stereo #(.CLK_HZ(CLK_HZ), .SAMPLE_RATE(SAMPLE_RATE)) u_dac (
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
-        .idata(volume_sample), .idata_valid(volume_valid),
+        .idata_l(volume_sample_l), .idata_r(volume_sample_r),
+        .idata_valid(volume_valid),
         .bck(HP_BCK), .ws(HP_WS), .din(HP_DIN)
     );
 

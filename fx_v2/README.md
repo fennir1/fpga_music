@@ -195,19 +195,40 @@ C:\Users\gzgz5\anaconda3\python.exe make_compare.py
 
 试听顺序建议：先听 `dry.wav`，再听 `wet50.wav`、`delay50.wav`、`chorus50.wav`，最后听 `wet100.wav`；想一次听完可以直接听 `effect_compare.wav`。
 
-## 8. 还没做的事（不要直接接主工程）
+## 8. 接主工程的状态（2026-10-27）
 
-1. **立体声 DAC 路径**：当前 `music_pt8211_tx.v` 和 `audio_gain.v` 都是单声道。接 v2 之前需要：
-   - `music_pt8211_tx_stereo.v`（左/右各一个 16-bit 样本）；
-   - `audio_gain_stereo.v`（左右独立音量）；
-   - `top.v` 里把 `audio_effects_v2` 插在 vibrato 和 gain/DAC 之间。
-2. **三路滑杆的 ADC 前端**：`slider_adc.v` 里的 `ADCLRC` 一次转换只选一个模拟源。三个滑杆不能简单复制三份 `slider_adc`，需要：
+已经完成：
+
+1. **立体声 DAC 路径**：
+   - 新增 `music_pt8211_tx_stereo.v`：左/右各一个 16-bit 样本，WS=0 发左字、WS=1 发右字；
+   - 新增 `audio_gain_stereo.v`：左右共用主音量，各自乘 `master_volume/128`；
+   - `top.v` 的信号链已改为：
+     ```text
+     poly_voice_square(mono) -> audio_vibrato -> L=R
+       -> audio_effects_v2 -> audio_gain_stereo -> music_pt8211_tx_stereo
+     ```
+   - 效果器输入暂时把 `vibrato_sample` 同时接到 L/R；延迟、混响、合唱自己产生立体声差异；
+   - 效果器滑杆尚未接 ADC，`fx_wet_position` 临时固定为 `7'd64`（约 50% 湿声）。
+   - `music_pt8211_tx_stereo` 已用 Icarus 验证：连续两帧重建为 `L=0x1234, R=0xABCD`，WS 在第 1 位为 0、第 17 位为 1。
+2. **模式按键**：使用板上 `EX_KEY.1`（AB13，S2），经 `button_event` 5 ms 消抖后接 `next_event`；与板上其他按键一致，内部下拉、按下为高（`PULL_MODE=DOWN` + `PRESSED_LEVEL=1`）。T18 仍是音色键。
+3. **资源与整机时序**：已用 Gowin V1.9.12.04 对完整 `top` 跑通综合、布局布线、时序分析和 bitstream：
+   - Logic 21,909/138,240（17,858 LUT + 4,051 ALU）
+   - Register 14,816/139,095
+   - BSRAM 99/340，DSP 92/298
+   - `sys_clk` 50 MHz 下 Fmax = 50.043 MHz，setup/hold TNS 均为 0
+   - 余量非常小（最差 setup slack 约 0.017 ns）；以后再加功能前要先重新跑时序。
+
+还没做：
+
+1. **三路滑杆的 ADC 前端**：`slider_adc.v` 里的 `ADCLRC` 一次转换只选一个模拟源。三个滑杆不能简单复制三份 `slider_adc`，需要：
    - 共用一套 ADC 前端 + 3 选 1 模拟 mux，或
    - 外部模拟 mux + 分时转换；
-   数字侧的 `slider_driver` 逻辑可以复用。这个需要和硬件队友确认具体引脚/ bank。
-3. **模式按键**：`next_event` 需要一个已经消抖的按键 `press_event`。注意 `top.v` 里 T18 已经接给音色按键 `button_timbre_s`（虽然 `touch_audio.cst` 目前还没约束 T18），**不能**再拿来当效果器模式键。需要另找一个空闲按键，或用编码器的 SW 按下信号；这个要和硬件队友确认。
-4. **资源评估**：v2 目前有 3 个效果引擎和约 15 条延迟线。Tang Mega 138K 的 BSRAM/DSP 足够，但接主工程前仍建议跑一次 Gowin 综合，确认 BSRAM 推断和时序。
-5. **v1 效果器已删除**：原先根目录的 `audio_effects.v` / `audio_reverb.v` / `audio_chorus.v` / `audio_delay.v` / `effect_control.v` 没有任何模块实例化，属于死代码，已从仓库移除。需要 A/B 时从 git 历史取回。
+   数字侧的 `slider_driver` 逻辑可以复用。这个需要和硬件队友确认具体引脚/ bank。接好后把 `fx_wet_position/fx_wet_valid/fx_wet_strobe` 从固定值换成滑杆输出即可。
+2. **上板验收**：立体声左右声道、效果模式切换、颤音/音色按键极性和效果器实际听感都还要在板子上确认；目前只到仿真 + 综合/布局布线。
+3. **v1 效果器已删除**：原先根目录的 `audio_effects.v` / `audio_reverb.v` / `audio_chorus.v` / `audio_delay.v` / `effect_control.v` 没有任何模块实例化，属于死代码，已从仓库移除。需要 A/B 时从 git 历史取回。
+
+> 注意：Gowin 布局布线时要打开 **Use SSPI as Regular IO** 和 **Use CPU as Regular IO**，
+> 否则 U21/P19/R19 会报 “dedicated pin (CPU/SSPI)” 错误。
 
 ## 9. 参数调音入口
 
