@@ -10,6 +10,7 @@ i2c_master.v
 touch_note_mapper.v
 music_voice_allocator.v
 note_to_freq_word.v
+bend_freq_word.v
 poly_voice_square.v
 instrument_voice_shared.v
 timbre_presets.v
@@ -21,6 +22,7 @@ controls/volume_control.v
 controls/button_event.v
 input_filter.v
 controls/timbre_control.v
+controls/performance_controls.v
 audio_gain_stereo.v
 music_pt8211_tx_stereo.v
 status_rgb.v
