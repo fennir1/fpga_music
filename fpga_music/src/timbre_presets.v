@@ -12,9 +12,11 @@
 //
 // 【音色编号和分音】
 // 0方波、1三角波：use_legacy_wave=1，partial_count=0，交由旧音源生成。
-// 2木琴：4分音；3清脆版钢琴：31分音；4管风琴：6分音。
+// 2木琴：4分音；3清脆版钢琴：32分音；4管风琴：6分音。
 // 5灵活音色：8个整数谐波，亮度只改变第2到第8谐波的幅度。
-// 6、7不是有效音色：preset_valid=0，其他输出归零。
+// 6测试音色：32个互不相同的频率、等幅、无自然衰减，用于频谱验证；
+//   现场需由顶层旁路效果器并强制选中，正常演奏流程不应进入。
+// 7不是有效音色：preset_valid=0，其他输出归零。
 // partial_count为6位计数，可表示32；partial_index是5位地址0..31。
 // partial_valid表示槽位已配置，不代表该分音此刻一定可听见。
 // 超出partial_count的查询，partial_valid=0，分音参数全部归零。
@@ -143,6 +145,9 @@ module timbre_presets (
                 5'd28: piano_data = {21'd1055903, 16'd819, 25'd16767197, 32'h532B02E7};
                 5'd29: piano_data = {21'd1122901, 16'd655, 25'd16767079, 32'h636ECDB1};
                 5'd30: piano_data = {21'd1190080, 16'd492, 25'd16766972, 32'h7689ADC9};
+                // 第 32 个分音：20 次谐波，独立相位/包络，补足“单音 32 路加法分量”。
+                // 32 次谐波会超出 21 位 ratio_q16（32*65536=2097152 > 2097151），故取 20 次。
+                5'd31: piano_data = {21'd1310720, 16'd1500, 25'd16766860, 32'h3A5C9E1B};
                 default: piano_data = 94'd0;
             endcase
         end
@@ -177,6 +182,21 @@ module timbre_presets (
                 5'd7: custom_data = {21'd524288, 16'd4915, 25'd16777216, 32'h00000000};
                 default: custom_data = 94'd0;
             endcase
+        end
+    endfunction
+
+    // 测试音色：ratio = 1.0 + 0.5*index，共 32 个互不相同的频率。
+    // 等幅、无自然衰减；初相位按 1/32 圈错开，避免触发瞬间同相叠加。
+    // 顶层应在测试模式旁路效果器，否则混响/合唱会把谱峰抹开。
+    function [93:0] test_data;
+        input [4:0] address;
+        begin
+            test_data = {
+                21'd65536 + {1'b0, address, 15'd0}, // 1.0x .. 16.5x
+                16'd512,                            // 32 路总和 16384，留 6 dB 余量
+                25'd16777216,                       // 无自然衰减
+                {address, 27'd0}                    // 相位 0 .. 31/32 圈
+            };
         end
     endfunction
 
@@ -231,7 +251,7 @@ module timbre_presets (
             3'd3: begin
                 preset_valid = 1'd1;
                 use_legacy_wave = 1'd0;
-                partial_count = 6'd31;
+                partial_count = 6'd32;
                 attack_mul_q24 = 25'd16393315;
                 release_mul_q24 = 25'd16773104;
                 release_on_gate = 1'd1;
@@ -262,6 +282,24 @@ module timbre_presets (
                 hammer_decay_mul_q24 = 25'd0;
                 hammer_length_samples = 24'd0;
                 partial_data = organ_data(partial_index);
+            end
+
+            3'd6: begin
+                preset_valid = 1'd1;
+                use_legacy_wave = 1'd0;
+                partial_count = 6'd32;
+                attack_mul_q24 = 25'd16300000;
+                release_mul_q24 = 25'd16700000;
+                release_on_gate = 1'd1;
+                natural_stop_samples = 24'd0;
+                release_tail_samples = 24'd48000;
+                mix_gain_q15 = 16'd32768;
+                hammer_enable = 1'd0;
+                hammer_level_q15 = 16'd0;
+                hammer_attack_mul_q24 = 25'd0;
+                hammer_decay_mul_q24 = 25'd0;
+                hammer_length_samples = 24'd0;
+                partial_data = test_data(partial_index);
             end
 
             3'd5: begin
