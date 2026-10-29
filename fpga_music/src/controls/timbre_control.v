@@ -4,9 +4,13 @@
 //
 // 【固定编号约定】后面的音源和预设文件必须使用相同编号：
 //   0：原来的方波；1：原来的三角波；2：木琴；
-//   3：钢琴；4：管风琴；5：灵活音色。
-// 一次按压前进一格：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 0。
+//   3：钢琴；4：管风琴；5：灵活音色；
+//   7：吉他拨弦物理建模（不是加法合成，见 src/physical/）。
+// 一次按压前进一格：0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 0（ENABLE_GUITAR=1 时是 -> 7 -> 0）。
 // 复位默认选择0，可用DEFAULT_TIMBRE改成0到5中的任意一种。
+//
+// 【ENABLE_GUITAR】编号 7 只有顶层把 guitar_engine 接进混音 mux 之后才有声音，
+// 所以在顶层面线之前必须保持 0，否则选中 7 会静音。接线见 docs/guitar_pm_handoff.md。
 //
 // 【与其他文件的分工】
 // 原始音色按钮 -> button_event.press_event -> 本模块timbre_press。
@@ -50,7 +54,8 @@
 //     .timbre_sel(timbre_sel)
 // );
 module timbre_control #(
-    parameter [2:0] DEFAULT_TIMBRE = 3'd0
+    parameter [2:0] DEFAULT_TIMBRE = 3'd0,
+    parameter integer ENABLE_GUITAR = 0
 ) (
     input  wire       clk,
     input  wire       rst_n,
@@ -61,8 +66,11 @@ module timbre_control #(
         if (!rst_n) begin
             timbre_sel <= DEFAULT_TIMBRE;
         end else if (timbre_press) begin
-            // 编号5循环回0；意外出现6或7时，也在下次按压回到0。
-            if (timbre_sel >= 3'd5)
+            // 5 之后进 7（拨弦）还是回 0，看顶层有没有接拨弦引擎；
+            // 6 是测试音色，不在循环里；意外停在 6/7 时下次按压回 0。
+            if (timbre_sel == 3'd5)
+                timbre_sel <= ENABLE_GUITAR ? 3'd7 : 3'd0;
+            else if (timbre_sel >= 3'd6)
                 timbre_sel <= 3'd0;
             else
                 timbre_sel <= timbre_sel + 3'd1;
