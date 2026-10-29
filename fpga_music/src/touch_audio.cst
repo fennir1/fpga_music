@@ -44,3 +44,24 @@ IO_LOC "uart_tx_out" U15;
 IO_PORT "uart_tx_out" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
 IO_LOC "rgb_out" J16;
 IO_PORT "rgb_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+
+// ---------------------------------------------------------------------------
+// HDMI (DVI-A) 输出，来自 hdmi_view 的 4 对 TMDS。
+//
+// 引脚与 video_v/synth/hdmi_top.cst 一致，那份是按本板 Dock 31004 Rev1.4
+// 原理图 sheet 5 整理的（BANK3_IOR103/101/58/105 的 A/B 两半分别是 P/N）：
+//   D0 = J14/H14  D1 = J15/H15  D2 = K17/J17  CK = G15/G16
+// 队友的参考设计标的是 Dock 31002，8 个脚完全相同，两个 Dock 在这一段同线。
+//
+// 用 LVCMOS33D（仿差分）而不是 LVDS25：Bank3 是 3.3 V，板上是 49.9 ohm
+// 上拉到 +3.3VP 加 100 nF AC 耦合，就是为仿差分准备的。
+// 不加 PULL_MODE：外部 49.9 ohm 网络决定电平，内部上拉会和 sink 需要的
+// 3.3 V 偏置打架。
+IO_LOC "tmds_d_p[0]" J14,H14;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d_p[1]" J15,H15;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d_p[2]" K17,J17;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_clk_p" G15,G16;
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;

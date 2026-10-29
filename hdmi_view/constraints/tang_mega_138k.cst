@@ -1,0 +1,30 @@
+// Tang Mega 138K B / Dock 31002. Only test outputs, not a full pin template.
+//
+// 注意：这个文件不参与整机构建，只作队友参考设计的原样记录。
+// 整机实际用的是 fpga_music/src/touch_audio.cst（TMDS 8 个脚已经并进去了，
+// 和 video_v/synth/hdmi_top.cst 按本板 Dock 31004 原理图核对过，完全一致）。
+// 改引脚请改那份，改这里不会有任何效果。
+IO_LOC "sys_clk" V22;
+IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC "tmds_d_p[0]" J14,H14;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8;
+IO_LOC "tmds_d_p[1]" J15,H15;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8;
+IO_LOC "tmds_d_p[2]" K17,J17;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8;
+IO_LOC "tmds_clk_p" G15,G16;
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8;
+IO_LOC "uart_tx_out" U15;
+IO_PORT "uart_tx_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "rgb_out" J16;
+IO_PORT "rgb_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+
+// PT8211 on Dock 31002. Amplifier disabled in this acceptance image.
+IO_LOC "HP_BCK" Y17;
+IO_LOC "HP_WS" AB17;
+IO_LOC "HP_DIN" AA16;
+IO_LOC "PA_EN" AB16;
+IO_PORT "HP_BCK" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4;
+IO_PORT "HP_WS" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4;
+IO_PORT "HP_DIN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4;
+IO_PORT "PA_EN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4;

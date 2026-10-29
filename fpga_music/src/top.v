@@ -41,7 +41,12 @@ module top #(
     output wire HP_DIN,
     output wire PA_EN,
     output wire rgb_out,
-    output wire uart_tx_out
+    output wire uart_tx_out,
+    // HDMI: 三对 TMDS 数据 + 一对时钟，走 LVCMOS33D 仿差分。
+    output wire       tmds_clk_p,
+    output wire       tmds_clk_n,
+    output wire [2:0] tmds_d_p,
+    output wire [2:0] tmds_d_n
 );
     localparam integer CLK_HZ = 50000000;
     localparam integer SAMPLE_RATE = 48000; // must match note_to_freq_word table
@@ -353,6 +358,17 @@ module top #(
         .idata_l(volume_sample_l), .idata_r(volume_sample_r),
         .idata_valid(volume_valid),
         .bck(HP_BCK), .ws(HP_WS), .din(HP_DIN)
+    );
+
+    // HDMI 频谱/波形/XY 显示。观察点就在这里：DAC 实际装载的那一对字。
+    // 显示侧只用 rst_n（系统 POR），不跟传感器故障一起复位——屏幕会显示
+    // "无数据"，但不会反过来影响音频链路。
+    hdmi_view #(.SAMPLE_RATE_HZ(SAMPLE_RATE)) u_hdmi (
+        .sys_clk(sys_clk), .sys_rst_n(rst_n),
+        .sample_valid(volume_valid),
+        .sample_l(volume_sample_l), .sample_r(volume_sample_r),
+        .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n),
+        .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n)
     );
 
     // Existing status_rgb is timed for 50 MHz; GRB byte order, low brightness.

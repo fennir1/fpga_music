@@ -1,0 +1,50 @@
+// Tang Mega 138K NEO Dock 31004 Rev1.4 -- HDMI output pins.
+//
+// Pin locations come from docs/原理图.pdf, sheet 5 (FPGA symbol), where each
+// TMDS net is labelled with its ball and site:
+//
+//   BANK3_K17_IOR58A  = DVI-A_D2.P      BANK3_J17_IOR58B = DVI-A_D2.N
+//   BANK3_J15_IOR101A = DVI-A_D1.P      BANK3_H15_IOR101B= DVI-A_D1.N
+//   BANK3_J14_IOR103A = DVI-A_D0.P      BANK3_H14_IOR103B= DVI-A_D0.N
+//   BANK3_G15_IOR105A = DVI-A_CK.P      BANK3_G16_IOR105B= DVI-A_CK.N
+//
+// All four pairs are A/B halves of one IO site and all are marked TRUELVDS in
+// Gowin's package data (data/device/GW5AST-138B/PBGA484A.json), so the pairing
+// is fixed by the silicon, not by this file.
+//
+// IO_TYPE=LVCMOS33D, drive 8 mA: emulated LVDS.  Bank 3 sits at 3.3 V (the
+// dock's VCCO* rail; TP20..TP23 on the board), so the 2.5 V true-LVDS buffer
+// is not usable there.  The board is wired for the emulated case -- 49.9 ohm
+// pull-ups to +3.3VP and 100 nF AC coupling at the connector -- and the same
+// LVCMOS33D/drive-8 setting is what other GW5AST-138 DVI designs use on these
+// pins.  If a future board puts this bank at 2.5 V, change these four IO_PORT
+// lines to IO_TYPE=LVDS25 (no DRIVE) and swap ELVDS_OBUF for TLVDS_OBUF in
+// hdmi_serializer.v.
+//
+// No PULL_MODE on the TMDS pins: the external 49.9 ohm network sets the level,
+// and an internal pull-up would fight the 3.3 V bias the sink expects.
+//
+// clk_in on V22 is the SOM's 50 MHz oscillator (Y1).  V22 is IOB104B, an
+// ordinary IO rather than a dedicated clock pin, so PnR warns PR1014 ("generic
+// routing resource will be used to clock clk_in") and routes it on a general
+// net.  That is how the existing touch_audio design runs too; at 50 MHz it is
+// fine, and the PLL regenerates both output clocks from it.
+
+IO_LOC "clk_in" V22;
+IO_PORT "clk_in" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+IO_LOC "tmds_d2_p" K17;
+IO_PORT "tmds_d2_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d2_n" J17;
+
+IO_LOC "tmds_d1_p" J15;
+IO_PORT "tmds_d1_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d1_n" H15;
+
+IO_LOC "tmds_d0_p" J14;
+IO_PORT "tmds_d0_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d0_n" H14;
+
+IO_LOC "tmds_ck_p" G15;
+IO_PORT "tmds_ck_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_ck_n" G16;

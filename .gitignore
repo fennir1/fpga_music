@@ -6,3 +6,27 @@ fx_v2/preview/
 # ---- Python ----
 __pycache__/
 *.pyc
+
+# ---- FPGA local simulation artifacts ----
+fpga_music/sim/*.vvp
+fpga_music/sim/*.raw
+fpga_music/sim/*.wav
+
+# ---- video_v 仿真产物（源码要上传，波形/可执行不要）----
+video_v/sim/*.vvp
+video_v/sim/*.vcd
+video_v/sim/build/
+video_v/*.vcd
+
+# ---- video_v 综合/布局布线产物（tcl 和 sdc 要上传，工程目录不要）----
+video_v/synth/prj/
+video_v/synth/*.log
+
+# ---- hdmi_view 仿真/综合产物（只有 src/ 要上传）----
+hdmi_view/sim/*.vvp
+hdmi_view/sim/*.vcd
+hdmi_view/build/
+
+# ---- fpga_music 整机综合产物（run_syn.tcl 要上传，工程目录不要）----
+fpga_music/synth/prj/
+fpga_music/synth/*.log
