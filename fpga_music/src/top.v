@@ -33,7 +33,8 @@ module top #(
     input wire button_timbre_s,  // T18
     input wire button_octave_up_s,    // T21：升八度
     input wire button_octave_down_s,  // Y21：降八度
-    input wire button_fx_s,      // AB13, cycles FX mode: off/delay/reverb/chorus
+    input wire button_fx_s,      // AB13, cycles FX type: delay/reverb/chorus
+    input wire button_fx_bypass_s, // T20 (PMOD0_IO1), dry <-> selected effect
     input wire enc_a, // 接编码器 CLK
     input wire enc_b, // 接编码器 DT
     output wire HP_BCK,
@@ -298,10 +299,15 @@ module top #(
     wire fx_ready;
     wire [1:0] effect_mode;
     wire fx_next_event;
+    wire fx_bypass_event;
 
-    // Effects-mode key: off -> delay -> reverb -> chorus -> off.
-    // AB13 is EX_KEY.1; same wiring as the other keys (internal pull-down,
-    // pressed = high), verified on board for T18/U21/T21/Y21.
+    // Two effects keys, so the effect can be switched without going through
+    // the dry state:
+    //   type key   AB13  : delay -> reverb -> chorus -> delay
+    //   bypass key T20   : dry <-> the selected effect
+    // Both keys follow the same wiring as the other buttons (internal
+    // pull-down, pressed = high).  A type press while bypassed only changes
+    // the remembered effect; the bypass key brings it up.
     button_event #(
         .DEBOUNCE_CYCLES(250000),
         .PRESSED_LEVEL(1'b1)
@@ -309,6 +315,15 @@ module top #(
         .clk(sys_clk), .rst_n(audio_rst_n),
         .button_in(button_fx_s),
         .held(), .press_event(fx_next_event), .release_event()
+    );
+
+    button_event #(
+        .DEBOUNCE_CYCLES(250000),
+        .PRESSED_LEVEL(1'b1)
+    ) u_fx_bypass_button (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .button_in(button_fx_bypass_s),
+        .held(), .press_event(fx_bypass_event), .release_event()
     );
 
     // The synth is mono, so both effect inputs start from the same vibrato
@@ -332,6 +347,7 @@ module top #(
         .fx_ready(fx_ready),
         .effect_mode(effect_mode),
         .next_event(fx_next_event),
+        .bypass_toggle(fx_bypass_event),
         .fx_wet_position(7'd64),
         .fx_wet_valid(1'b1),
         .fx_wet_strobe(vibrato_valid)

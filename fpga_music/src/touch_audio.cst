@@ -25,6 +25,11 @@ IO_LOC "button_octave_down_s" Y21;
 IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 IO_LOC "button_fx_s" AB13;
 IO_PORT "button_fx_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 效果器旁通键：PMOD0_IO1（排针第 19 脚），原理图里是 BANK4_T20_IOB102B，
+// 只和 SDRAM1_~CS / CAM0_D5 复用，本项目都没用。
+// 接法和 AB13 等按键一致：内部下拉、按下为高，所以按钮一端接 T20、另一端接 3.3 V。
+IO_LOC "button_fx_bypass_s" T20;
+IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 
 IO_LOC "enc_a" P19;
 IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;

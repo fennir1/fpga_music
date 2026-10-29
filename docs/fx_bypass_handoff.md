@@ -34,20 +34,24 @@
 
 ## 2. `top.v` 接线
 
-新增一个顶层端口（名字可改）：
+> **2026-10-29 已接线**：下面这段已经落进 `top.v`，引脚定为 **T20（PMOD0_IO1）**。
+> 和 AB13 等按键保持一致——内部下拉、按下为高，所以按钮一端接 T20、另一端接 **3.3 V**。
+> 接线后再综合，`u_mode_control` / `u_fx_button` 不应再出现在 `swept in optimizing` 里。
+
+新增一个顶层端口：
 
 ```verilog
 input wire button_fx_bypass_s,
 ```
 
-新增一根线和第二个 `button_event`。脚踏/按钮一端接 IO、一端接 GND，内部上拉，按下为低：
+新增一根线和第二个 `button_event`：
 
 ```verilog
 wire fx_bypass_event;
 
 button_event #(
     .DEBOUNCE_CYCLES(250000),
-    .PRESSED_LEVEL(1'b0)          // 对地常开按钮；若接 3.3V 则改回 1
+    .PRESSED_LEVEL(1'b1)          // 与本板其它按键一致：内部下拉，按下为高
 ) u_fx_bypass_button (
     .clk(sys_clk), .rst_n(audio_rst_n),
     .button_in(button_fx_bypass_s),
@@ -72,20 +76,24 @@ button_event #(
 ## 3. `.cst`
 
 ```tcl
-IO_LOC  "button_fx_bypass_s" <ball>;
-IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "button_fx_bypass_s" T20;   // PMOD0_IO1，排针第 19 脚
+IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 ```
 
-引脚从扩展排针找，避开 J13 的 12 路 FSR 和超声波那几根。线长时在 IO 对地加 100 nF。
+T20 是 `BANK4_T20_IOB102B`，只和 `SDRAM1_~CS`、`CAM0_D5` 复用，本项目两个都没用。
+线长时在 IO 对地加 100 nF。
 
-## 4. 还没接旁通键之前
+## 4. 为什么之前按 FX 键没反应
 
-`top.v` 没有连 `bypass_toggle`，Icarus 整机编译能过（未连接输入不报错），但：
+`top.v` 没接 `bypass_toggle` 时，综合工具把未连接输入当常量 0：
 
-- 仿真里该输入是 `z`，`effect_mode` 会变成 `x`；
-- 综合工具通常会把未连接输入当 0，结果是**只能选效果、不能把效果推上来**（旁通始终为干声）。
+- `bypass` 永远停在复位值 1 → `request_now` 恒 0 → `effect_mode` 恒 0；
+- 整条效果链被折叠成直通，`u_mode_control`、`u_fx_button`、所有 `delay_line_li`
+  都被 `swept in optimizing`；
+- 上板表现就是 FX 键按了没反应。
 
-所以：**在旁通键接好之前，不要用这版 fx 上板测试效果器**。只跑模块级 TB 和 fx 自己的回归即可。
+`2026-10-29 17:08` 那份 bitstream 就是这个状态，**它的 0.003 ns slack 和 35% 资源都不含效果器**。
+接回旁通键后必须重跑 PnR，届时时序才是真的。
 
 ## 5. 验证
 
