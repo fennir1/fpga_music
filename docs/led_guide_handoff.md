@@ -132,12 +132,27 @@ IO_PORT "button_song_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8;
 `u_allocator` 的 5 根线改成：
 
 ```verilog
-        .event_valid(mix_event_valid),      // 原 key_event_valid
-        .key_gate(mix_gate),                // 原 key_gate
-        .key_on(mix_on),                    // 原 key_on & octave_note_valid
-        .key_notes(mix_notes),              // 原 octave_key_notes
-        .key_velocities(mix_velocities),    // 原 key_velocities
+        .event_valid(mix_event_valid),      // 原 velocity_event_valid
+        .key_gate(mix_gate),                // 原 velocity_key_gate & velocity_note_allowed
+        .key_on(mix_on),                    // 原 velocity_key_on & velocity_note_allowed
+        .key_notes(mix_notes),              // 原 velocity_key_notes
+        .key_velocities(mix_velocities),    // 原 velocity_key_values
 ```
+
+> **2026-10-30 补**：上游 `7d7b43d` 之后，手弹链路变成了
+> `touch_note_mapper → octave_control → velocity_bank → u_allocator`（力度来自压力 ADC）。
+> 所以合流点应放在 **`velocity_bank` 之后、`u_allocator` 之前**，上面 `note_merge` 的
+> “key_*” 输入改成 `velocity_bank` 的输出：
+>
+> ```verilog
+>         .key_gate(velocity_key_gate & velocity_note_allowed),
+>         .key_on(velocity_key_on & velocity_note_allowed),
+>         .key_notes(velocity_key_notes),
+>         .key_velocities(velocity_key_values),
+>         .key_event_valid(velocity_event_valid),
+> ```
+>
+> 这样自动音直接用谱面里的力度，不必再等压力 ADC 采样；手弹音的力度采集不受影响。
 
 注意：合流点在 `octave_control` **之后**，所以八度键只影响手弹，不影响自动演奏的音高；
 LED 指引按键号走，也和八度无关。
@@ -171,7 +186,11 @@ LED 指引按键号走，也和八度无关。
     );
 ```
 
-`src/sources.f` 已经加好 6 个新文件，顶层不再需要 `status_rgb.v`（先留着不影响）。
+> **2026-10-30 补**：上游 `7d7b43d` 已删除 `src/sources.f`，`synth/run_syn.tcl` 也停在旧
+> 文件表上（仍列着已删的 `ambient/*`，没有 `adc/`、`slider/`、`fx/`、`hdmi/` 新文件）。
+> 接线时手工往综合工程里加这 6 个文件：`sequencer/sequencer_core.v`、
+> `sequencer/song_rom.v`、`sequencer/note_merge.v`、`sequencer/song_control.v`、
+> `led/led_guide.v`、`led/ws2812_chain.v`。顶层不再需要 `status_rgb.v`（先留着不影响）。
 
 ## 4. 灯条硬件 / 电流
 

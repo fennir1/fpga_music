@@ -8,7 +8,8 @@
   - `fpga_music/src/physical/note_to_delay.v`（**自动生成**，128 项 note→延迟长度表）
   - `tools/ks_guitar.py`（定点黄金模型 + 生成表格/WAV/黄金样本）
   - `fpga_music/sim/tb_ks_string.v`、`tb_guitar_engine.v`、`tb_timbre_control.v`
-- 改动文件：`fpga_music/src/controls/timbre_control.v`（新增 `ENABLE_GUITAR` 参数）、`fpga_music/src/sources.f`（文件列表）
+- 改动文件：`fpga_music/src/controls/timbre_control.v`（新增 `ENABLE_GUITAR` 参数，默认 0）
+- 注意：上游 `7d7b43d` 已删除 `src/sources.f`，编译列表见 4.4 节——要手工加文件。
 
 ## 1. 它是什么
 
@@ -94,7 +95,9 @@ Karplus-Strong，核心就一句：**一条延迟线 = 一根弦**。
     );
 ```
 
-### 4.2 mux：`top.v` 现在第 252–253 行
+### 4.2 mux：`u_vibrato` 的 `sample_in` / `sample_in_valid`
+
+2026-10-30 版 `top.v` 里在 371–372 行，当前是：
 
 ```verilog
         .sample_in(mixed_sample),
@@ -108,7 +111,7 @@ Karplus-Strong，核心就一句：**一条延迟线 = 一根弦**。
         .sample_in_valid(timbre_sel == 3'd7 ? guitar_valid : mixed_valid),
 ```
 
-### 4.3 打开音色键的 7 档：第 194 行
+### 4.3 打开音色键的 7 档：`u_timbre_control`（当前 298 行）
 
 ```verilog
     timbre_control #(.DEFAULT_TIMBRE(3'd0)) u_timbre_control (
@@ -125,7 +128,9 @@ Karplus-Strong，核心就一句：**一条延迟线 = 一根弦**。
 
 ### 4.4 编译列表
 
-`src/sources.f` 已经加好三行，Gowin 工程直接按 `sources.f` 走就不用再动：
+> **注意（2026-10-30）**：上游提交 `7d7b43d` 把 `fpga_music/src/sources.f` 删掉了，
+> `synth/run_syn.tcl` 也停在旧文件表上（还列着已删除的 `ambient/*`，没有 `adc/`、`slider/`、
+> `fx/`、`hdmi/` 的新文件）。所以接线要**手工往综合工程里加文件**，按下面三个顺序：
 
 ```
 physical/note_to_delay.v
@@ -133,7 +138,8 @@ physical/ks_string.v
 physical/guitar_engine.v
 ```
 
-如果是 GUI 里手工加文件，按上面的顺序加进同一个文件组即可。
+GUI 里加进同一个文件组即可；用 `run_syn.tcl` 的话在 `add_file` 段补三行（路径同其它
+`fpga_music/src/...` 条目）。这三个文件不依赖被删掉的那几个模块。
 
 ## 5. 资源与时序（估算，以综合报告为准）
 
