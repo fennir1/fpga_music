@@ -1,0 +1,76 @@
+`timescale 1ns/1ps
+// octave_control.v -- 12-key octave transpose, Verilog-2001.
+// Inputs are synchronous to clk. up_event/down_event are ONE-CLOCK press events;
+// use two existing button_event instances for raw pins and hold/bounce filtering.
+// Insert BEFORE music_voice_allocator.key_notes. Never transpose its voice_notes:
+// allocator snapshots notes on a new key event, so existing notes/tails retain pitch.
+// Same-edge octave event + allocator event_valid uses the OLD octave for that batch.
+module octave_control #(
+    parameter integer MIN_OCTAVE = -2,
+    parameter integer MAX_OCTAVE = 2,
+    parameter integer DEFAULT_OCTAVE = 0
+)(
+    input wire clk, rst_n,
+    input wire up_event, down_event,
+    input wire [83:0] note_ids_in,
+    output wire [83:0] note_ids_out,
+    output reg signed [7:0] octave_offset,
+    output reg octave_changed,
+    output wire at_min, at_max,
+    output wire [11:0] note_valid,
+    output wire range_error
+);
+    // Wide signed arithmetic prevents negative offsets wrapping as unsigned MIDI.
+    // Configured range is -10..10 octaves; sum range is then -120..247.
+    wire signed [11:0] semitone_shift =
+        $signed(octave_offset) * 12'sd12;
+    assign at_min = ($signed(octave_offset) == MIN_OCTAVE);
+    assign at_max = ($signed(octave_offset) == MAX_OCTAVE);
+    assign range_error = !(&note_valid);
+
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n) begin
+            octave_offset <= DEFAULT_OCTAVE;
+            octave_changed <= 1'b0;
+        end else begin
+            octave_changed <= 1'b0;
+            case({up_event,down_event})
+                2'b10: if($signed(octave_offset) < MAX_OCTAVE) begin
+                    octave_offset <= octave_offset + 8'sd1;
+                    octave_changed <= 1'b1;
+                end
+                2'b01: if($signed(octave_offset) > MIN_OCTAVE) begin
+                    octave_offset <= octave_offset - 8'sd1;
+                    octave_changed <= 1'b1;
+                end
+                // No event or simultaneous up/down: keep current octave.
+                default: ;
+            endcase
+        end
+    end
+
+    genvar key;
+    generate
+        for(key=0;key<12;key=key+1) begin : g_note
+            wire signed [11:0] base_note =
+                $signed({5'b00000,note_ids_in[key*7 +: 7]});
+            wire signed [11:0] shifted_note = base_note + semitone_shift;
+            assign note_valid[key] =
+                (shifted_note >= 12'sd0) && (shifted_note <= 12'sd127);
+            // 0 is a real MIDI note, NOT mute. Invalid notes must be blocked at
+            // NEW-key admission: allocator.key_on = mapper.note_on & note_valid.
+            // Keep allocator.key_gate unmasked so old notes release correctly.
+            assign note_ids_out[key*7 +: 7] =
+                note_valid[key] ? shifted_note[6:0] : 7'd0;
+        end
+    endgenerate
+
+`ifndef SYNTHESIS
+    initial begin
+        if(MIN_OCTAVE < -10 || MAX_OCTAVE > 10 ||
+           MIN_OCTAVE > MAX_OCTAVE ||
+           DEFAULT_OCTAVE < MIN_OCTAVE || DEFAULT_OCTAVE > MAX_OCTAVE)
+            $fatal(1,"Require -10 <= MIN <= DEFAULT <= MAX <= 10");
+    end
+`endif
+endmodule

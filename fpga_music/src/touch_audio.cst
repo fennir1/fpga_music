@@ -1,67 +1,130 @@
-// Tang Mega 138K NEO Dock 31004 Rev1.4.
-// Sensor pins match the working MPR121 branch; audio pins checked in schematic.
-// PnR options: enable "Use SSPI as Regular IO" and "Use CPU as Regular IO".
-// U21/P19/R19 are multiplexed with SSPI/CPU; without those options Gowin
-// reports "dedicated pin (CPU/SSPI)" placement errors.
-IO_LOC "sys_clk" V22;
-IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC "key_reset_n" AA13;
-IO_PORT "key_reset_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+//Copyright (C)2014-2026 Gowin Semiconductor Corporation.
+//All rights reserved. 
+//File Title: Physical Constraints file
+//Tool Version: V1.9.12.04 (64-bit)
+//Part Number: GW5AST-LV138PG484AC1/I0
+//Device: GW5AST-138
+//Device Version: B
+//Created Time: Thu 10 29 16:42:35 2026
 
-IO_LOC "mpr_scl" P16;
-IO_PORT "mpr_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
-IO_LOC "mpr_sda" R17;
-IO_PORT "mpr_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
-IO_LOC "mpr_irq_n" R18;
-IO_PORT "mpr_irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
-
-IO_LOC "button_vibrato_s" U21;
-IO_PORT "button_vibrato_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-IO_LOC "button_timbre_s" T18;
-IO_PORT "button_timbre_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-IO_LOC "button_octave_up_s" T21;
-IO_PORT "button_octave_up_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-IO_LOC "button_octave_down_s" Y21;
-IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-IO_LOC "button_fx_s" AB13;
-IO_PORT "button_fx_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-// 效果器旁通键：PMOD0_IO1（排针第 19 脚），原理图里是 BANK4_T20_IOB102B，
-// 只和 SDRAM1_~CS / CAM0_D5 复用，本项目都没用。
-// 接法和 AB13 等按键一致：内部下拉、按下为高，所以按钮一端接 T20、另一端接 3.3 V。
-IO_LOC "button_fx_bypass_s" T20;
-IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-
-IO_LOC "enc_a" P19;
-IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
-IO_LOC "enc_b" R19;
-IO_PORT "enc_b" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
-
-IO_LOC "HP_BCK" Y17;
-IO_PORT "HP_BCK" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
-IO_LOC "HP_WS" AB17;
-IO_PORT "HP_WS" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
-IO_LOC "HP_DIN" AA16;
-IO_PORT "HP_DIN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
-IO_LOC "PA_EN" AB16;
-IO_PORT "PA_EN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
 
 IO_LOC "uart_tx_out" U15;
 IO_PORT "uart_tx_out" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
 IO_LOC "rgb_out" J16;
 IO_PORT "rgb_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "PA_EN" AB16;
+IO_PORT "PA_EN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "HP_DIN" AA16;
+IO_PORT "HP_DIN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "HP_WS" AB17;
+IO_PORT "HP_WS" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "HP_BCK" Y17;
+IO_PORT "HP_BCK" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "mpr_sda" R17;
+IO_PORT "mpr_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "mpr_scl" P16;
+IO_PORT "mpr_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "enc_b" R19;
+IO_PORT "enc_b" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "enc_a" P19;
+IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "button_fx_s" Y22;
+IO_PORT "button_fx_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_fx_bypass_s" AA21;
+IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_octave_down_s" Y21;
+IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_octave_up_s" T21;
+IO_PORT "button_octave_up_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_timbre_s" T18;
+IO_PORT "button_timbre_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC "button_vibrato_s" U21;
+IO_PORT "button_vibrato_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 
-// ---------------------------------------------------------------------------
-// HDMI (DVI-A) 输出，来自 hdmi_view 的 4 对 TMDS。
-//
-// 引脚与 video_v/synth/hdmi_top.cst 一致，那份是按本板 Dock 31004 Rev1.4
-// 原理图 sheet 5 整理的（BANK3_IOR103/101/58/105 的 A/B 两半分别是 P/N）：
-//   D0 = J14/H14  D1 = J15/H15  D2 = K17/J17  CK = G15/G16
-// 队友的参考设计标的是 Dock 31002，8 个脚完全相同，两个 Dock 在这一段同线。
-//
-// 用 LVCMOS33D（仿差分）而不是 LVDS25：Bank3 是 3.3 V，板上是 49.9 ohm
-// 上拉到 +3.3VP 加 100 nF AC 耦合，就是为仿差分准备的。
-// 不加 PULL_MODE：外部 49.9 ohm 网络决定电平，内部上拉会和 sink 需要的
-// 3.3 V 偏置打架。
+// Pressure0: J13 P16 / N15
+IO_LOC "sensor_adc_p[0]" B20;
+IO_LOC "sensor_adc_n[0]" A20;
+IO_PORT "sensor_adc_p[0]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[0]" PULL_MODE=NONE;
+// Pressure1: J13 P18 / N17
+IO_LOC "sensor_adc_p[1]" B21;
+IO_LOC "sensor_adc_n[1]" A21;
+IO_PORT "sensor_adc_p[1]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[1]" PULL_MODE=NONE;
+// Pressure2: J13 P20 / N19
+IO_LOC "sensor_adc_p[2]" B17;
+IO_LOC "sensor_adc_n[2]" B18;
+IO_PORT "sensor_adc_p[2]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[2]" PULL_MODE=NONE;
+// Pressure3: J13 P22 / N21
+IO_LOC "sensor_adc_p[3]" D17;
+IO_LOC "sensor_adc_n[3]" C17;
+IO_PORT "sensor_adc_p[3]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[3]" PULL_MODE=NONE;
+// Pressure4: J13 P10 / N9
+IO_LOC "sensor_adc_p[4]" B15;
+IO_LOC "sensor_adc_n[4]" B16;
+IO_PORT "sensor_adc_p[4]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[4]" PULL_MODE=NONE;
+// Pressure5: J13 P14 / N13
+IO_LOC "sensor_adc_p[5]" A15;
+IO_LOC "sensor_adc_n[5]" A16;
+IO_PORT "sensor_adc_p[5]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[5]" PULL_MODE=NONE;
+// Pressure6: J13 P24 / N23
+IO_LOC "sensor_adc_p[6]" A18;
+IO_LOC "sensor_adc_n[6]" A19;
+IO_PORT "sensor_adc_p[6]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[6]" PULL_MODE=NONE;
+// Pressure7: J13 P26 / N25
+IO_LOC "sensor_adc_p[7]" D14;
+IO_LOC "sensor_adc_n[7]" D15;
+IO_PORT "sensor_adc_p[7]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[7]" PULL_MODE=NONE;
+// Pressure8: J13 P28 / N27
+IO_LOC "sensor_adc_p[8]" E16;
+IO_LOC "sensor_adc_n[8]" D16;
+IO_PORT "sensor_adc_p[8]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[8]" PULL_MODE=NONE;
+// Pressure9: J13 P32 / N31
+IO_LOC "sensor_adc_p[9]" F16;
+IO_LOC "sensor_adc_n[9]" E17;
+IO_PORT "sensor_adc_p[9]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[9]" PULL_MODE=NONE;
+// Pressure10: J13 P36 / N35
+IO_LOC "sensor_adc_p[10]" D20;
+IO_LOC "sensor_adc_n[10]" C20;
+IO_PORT "sensor_adc_p[10]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[10]" PULL_MODE=NONE;
+// Pressure11: J13 P38 / N37
+IO_LOC "sensor_adc_p[11]" E19;
+IO_LOC "sensor_adc_n[11]" D19;
+IO_PORT "sensor_adc_p[11]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[11]" PULL_MODE=NONE;
+// Slider0 brightness: J13 P2 / N1
+IO_LOC "sensor_adc_p[12]" E13;
+IO_LOC "sensor_adc_n[12]" E14;
+IO_PORT "sensor_adc_p[12]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[12]" PULL_MODE=NONE;
+// Slider1 bend: J13 P4 / N3
+IO_LOC "sensor_adc_p[13]" C14;
+IO_LOC "sensor_adc_n[13]" C15;
+IO_PORT "sensor_adc_p[13]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[13]" PULL_MODE=NONE;
+// Slider2 wet: J13 P6 / N5
+IO_LOC "sensor_adc_p[14]" C13;
+IO_LOC "sensor_adc_n[14]" B13;
+IO_PORT "sensor_adc_p[14]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[14]" PULL_MODE=NONE;
+
+IO_LOC "mpr_irq_n" R18;
+IO_PORT "mpr_irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "key_reset_n" AA13;
+IO_PORT "key_reset_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "sys_clk" V22;
+IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+CLOCK_LOC "sys_clk_d" BUFG = CLK;
+
 IO_LOC "tmds_d_p[0]" J14,H14;
 IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC "tmds_d_p[1]" J15,H15;

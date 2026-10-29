@@ -4,15 +4,16 @@
 // Target: Tang Mega 138K NEO Dock 31004, external 50 MHz on V22.
 // Main source snapshot: 86ab3dce1fc79ff9641aa8c3dc00192ee5edf02c.
 // All internal sequential logic uses sys_clk; HP_BCK is an output, NOT a clock.
-// No Gowin_OSC/PLL/CLKDIV IP required. Add only files listed in sources.f.
+// No Gowin_OSC/PLL/CLKDIV IP required. Also add the ADC15 package RTL/reuse.
 // Fractional clock enable gives AVERAGE Fs=48000, BCK=1.536 MHz at 50 MHz.
 // BCK half-period is 16 or 17 sys_clk cycles (320/340 ns); this has clock jitter.
 // This is a first integration implementation, not a low-jitter audio clock source.
 // PT8211 uses 16-bit LSB/right-justified words, NOT standard I2S one-bit delay.
-// The synth is mono; fx_v2 widens it into a stereo pair before the DAC.
-// PA_EN is LOW for amplifier ON.
+// Mono synth feeds stereo effects. PA_EN is LOW for amplifier ON.
 //
-// One MPR121, ADDR=GND (0x5A). Fixed per-key velocity; no dual-position sensing.
+// One MPR121, ADDR=GND (0x5A). Capture per-key peak velocity at onset.
+// One shared ADC: 12 pressure channels + one rotating slider per round.
+// Velocity is latched after 2ms; pressure changes do not retrigger ADSR.
 // ELE0..11 -> MIDI BASE_NOTE..BASE_NOTE+11. Default C4..B4.
 // Existing audio_drive.v / poly_voice_square.v remain unchanged but unused here.
 // This top integrates ADSR before mixing; the old mixer has no envelope input.
@@ -22,7 +23,11 @@ module top #(
     parameter integer VOICE_COUNT = 32,       // power of two: 1/2/4/8/16/32
     parameter integer BASE_NOTE = 60,
     parameter integer FIXED_VELOCITY = 96,
-    parameter [6:0]   CUSTOM_BRIGHTNESS = 7'd96
+    parameter [6:0]   CUSTOM_BRIGHTNESS = 7'd96,
+    // These legacy calibration parameters now apply to brightness channel 12.
+    parameter [13:0]  SLIDER_LOW_CODE = 14'd0,
+    parameter [13:0]  SLIDER_HIGH_CODE = 14'd1572,
+    parameter integer SLIDER_REVERSE = 0
 )(
     input  wire sys_clk,
     input  wire key_reset_n, // AA13, active LOW. Not old active-high rst/F4.
@@ -33,17 +38,18 @@ module top #(
     input wire button_timbre_s,  // T18
     input wire button_octave_up_s,    // T21：升八度
     input wire button_octave_down_s,  // Y21：降八度
-    input wire button_fx_s,      // AB13, cycles FX type: delay/reverb/chorus
-    input wire button_fx_bypass_s, // T20 (PMOD0_IO1), dry <-> selected effect
+    input wire button_fx_s, 
+    input wire button_fx_bypass_s,
     input wire enc_a, // 接编码器 CLK
     input wire enc_b, // 接编码器 DT
+    input wire [14:0] sensor_adc_p,
+    input wire [14:0] sensor_adc_n,
     output wire HP_BCK,
     output wire HP_WS,
     output wire HP_DIN,
     output wire PA_EN,
     output wire rgb_out,
     output wire uart_tx_out,
-    // HDMI: 三对 TMDS 数据 + 一对时钟，走 LVCMOS33D 仿差分。
     output wire       tmds_clk_p,
     output wire       tmds_clk_n,
     output wire [2:0] tmds_d_p,
@@ -106,7 +112,7 @@ module top #(
     // Sensor and UART continue to run so a failure is visible.
     wire audio_rst_n = rst_n && sensor_ready && !sensor_error;
     assign PA_EN = !audio_rst_n;
-        wire octave_up_press;
+    wire octave_up_press;
     wire octave_down_press;
 
     wire [83:0] octave_key_notes;
@@ -157,19 +163,117 @@ module top #(
         .note_valid(octave_note_valid),
         .range_error()
     );
+    // Collect the peak NEW pressure sample during the 2ms onset window,
+    // then latch velocity. No sample in time: use FIXED_VELOCITY.
+    // Total touch-to-audio latency <5ms still requires hardware measurement.
+    localparam integer VELOCITY_CAPTURE_CYCLES = CLK_HZ / 500;
+    wire [83:0] adc_pressure_value;
+    wire [11:0] adc_pressure_valid, adc_pressure_updated;
+    wire [20:0] adc_slider_position;
+    wire [2:0] adc_slider_valid;
+    wire [11:0] velocity_key_gate, velocity_key_on;
+    wire [83:0] velocity_key_values;
+    wire velocity_event_valid;
+    wire [11:0] velocity_capture_busy, velocity_fallback_used;
+    wire [15:0] adc_timeout_count;
+    wire [31:0] adc_last_slot_cycles, adc_last_round_cycles;
+    wire [14:0] adc_channel_valid, adc_channel_overrange, adc_channel_stale;
+    wire [209:0] adc_raw_values;
+    wire adc_processing_overrun;
+
+    adc15_bank2 #(
+        .CLK_HZ(CLK_HZ), .SLIDER_DECIMATE(1), .PRIORITY_ENABLE(1),
+        .STALE_MS(100),
+        // PLACEHOLDERS: calibrate each sensor; channel0 is the low slice.
+        .LOW_CODES({{2{14'd0}}, SLIDER_LOW_CODE, {12{14'd0}}}),
+        .HIGH_CODES({{2{14'd1572}}, SLIDER_HIGH_CODE, {12{14'd2047}}}),
+        .PRESS_ON_CODES({12{14'd32}}),
+        .PRESS_OFF_CODES({12{14'd16}}),
+        .REVERSE_MASK({2'b00, (SLIDER_REVERSE != 0), 12'b0})
+    ) u_adc15 (
+        .clk(sys_clk), .rst_n(rst_n),
+        .adc_p(sensor_adc_p), .adc_n(sensor_adc_n),
+        .key_on(key_on & octave_note_valid),
+        .pressure_value(adc_pressure_value), .pressure_valid(adc_pressure_valid),
+        .pressure_updated(adc_pressure_updated), .pressure_active(),
+        .slider_position(adc_slider_position), .slider_valid(adc_slider_valid),
+        .slider_updated(), .channel_valid(adc_channel_valid),
+        .channel_overrange(adc_channel_overrange), .channel_stale(adc_channel_stale),
+        .raw_values(adc_raw_values), .filtered_values(), .pad_enable_debug(),
+        .pending_debug(), .active_channel(), .sample_valid_debug(),
+        .sample_error_debug(), .sample_channel_debug(), .error_code(),
+        .timeout_count(adc_timeout_count), .pressure_round_done(), .superframe_done(),
+        .last_slot_cycles(adc_last_slot_cycles),
+        .last_pressure_round_cycles(adc_last_round_cycles),
+        .processing_overrun(adc_processing_overrun)
+    );
+
+    // Save the note ID and its range validity when touch starts. Octave changes
+    // during the pressure window must not retune an onset already waiting.
+    reg [83:0] velocity_key_notes;
+    reg [11:0] velocity_note_allowed;
+    integer velocity_note_index;
+    always @(posedge sys_clk or negedge audio_rst_n) begin
+        if (!audio_rst_n) begin
+            velocity_key_notes <= 0;
+            velocity_note_allowed <= 0;
+        end else begin
+            for (velocity_note_index=0; velocity_note_index<12;
+                 velocity_note_index=velocity_note_index+1) begin
+                if (!key_gate[velocity_note_index])
+                    velocity_note_allowed[velocity_note_index] <= 0;
+                if (key_on[velocity_note_index]) begin
+                    velocity_key_notes[velocity_note_index*7 +:7] <=
+                        octave_key_notes[velocity_note_index*7 +:7];
+                    velocity_note_allowed[velocity_note_index] <=
+                        octave_note_valid[velocity_note_index];
+                end
+            end
+        end
+    end
+    velocity_bank #(
+        .KEYS(12), .CLK_HZ(CLK_HZ),
+        .CAPTURE_CYCLES(VELOCITY_CAPTURE_CYCLES),
+        // Require a NEW conversion for onset. No pre-touch zero seeds.
+        .PRE_CAPTURE_CYCLES(0), .DEFAULT_VELOCITY(FIXED_VELOCITY),
+        .MIN_VELOCITY(7'd1)
+    ) u_velocity_bank (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .key_gate_in(key_gate), .key_on_in(key_on),
+        .pressure_value(adc_pressure_value), .pressure_valid(adc_pressure_valid),
+        .pressure_updated(adc_pressure_updated),
+        .key_gate_out(velocity_key_gate), .key_on_out(velocity_key_on),
+        .event_valid(velocity_event_valid), .key_velocities(velocity_key_values),
+        .capture_busy(velocity_capture_busy), .fallback_used(velocity_fallback_used)
+    );
+
+    wire [6:0] expression_brightness, expression_wet;
+    wire signed [15:0] expression_bend_q15;
+    wire expression_wet_valid, expression_wet_strobe;
+    slider_controls #(
+        .CLK_HZ(CLK_HZ), .BRIGHTNESS_DEFAULT(CUSTOM_BRIGHTNESS)
+    ) u_slider_controls (
+        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(1'b0),
+        .timbre_pos(adc_slider_position[0 +:7]), .timbre_valid(adc_slider_valid[0]),
+        .bend_pos(adc_slider_position[7 +:7]), .bend_valid(adc_slider_valid[1]),
+        .wet_pos(adc_slider_position[14 +:7]), .wet_valid(adc_slider_valid[2]),
+        .brightness(expression_brightness), .bend_q15(expression_bend_q15),
+        .fx_wet_position(expression_wet), .fx_wet_valid(expression_wet_valid),
+        .fx_wet_strobe(expression_wet_strobe)
+    );
     wire [VOICE_COUNT-1:0] voice_gate, voice_trigger, voice_active;
     wire [VOICE_COUNT*7-1:0] voice_notes, voice_velocities;
-        music_voice_allocator #(
+    music_voice_allocator #(
         .VOICE_COUNT(VOICE_COUNT)
     ) u_allocator (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
 
-        .event_valid(key_event_valid),
-        .key_gate(key_gate),
-        .key_on(key_on & octave_note_valid),
-        .key_notes(octave_key_notes),
-        .key_velocities(key_velocities),
+        .event_valid(velocity_event_valid),
+        .key_gate(velocity_key_gate & velocity_note_allowed),
+        .key_on(velocity_key_on & velocity_note_allowed),
+        .key_notes(velocity_key_notes),
+        .key_velocities(velocity_key_values),
 
         .env_active(voice_active),
         .voice_gate(voice_gate),
@@ -185,7 +289,7 @@ module top #(
     wire [2:0] timbre_sel;
     button_event #(
         .DEBOUNCE_CYCLES(250000),
-        .PRESSED_LEVEL(1'b1)     // 板上按键内部下拉，按下为高
+        .PRESSED_LEVEL(1'b1)
     ) u_timbre_button (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .button_in(button_timbre_s),
@@ -209,6 +313,21 @@ module top #(
         end
     endgenerate
 
+    // Insert after g_note_frequency's endgenerate, before u_engine.
+    wire [VOICE_COUNT*32-1:0] voice_freq_words_bent;
+    genvar bend_voice_index;
+    generate
+        for (bend_voice_index=0; bend_voice_index<VOICE_COUNT;
+             bend_voice_index=bend_voice_index+1) begin : g_expression_bend
+            bend_freq_word u_bend (
+                .clk(sys_clk), .rst_n(audio_rst_n),
+                .base_freq_word(voice_freq_words[bend_voice_index*32 +:32]),
+                .bend_q15(expression_bend_q15),
+                .bent_freq_word(voice_freq_words_bent[bend_voice_index*32 +:32])
+            );
+        end
+    endgenerate
+
     // Each instrument_voice applies its own envelope and velocity before mixing.
     // voice_gate must be the physical gate, not voice_gate | voice_active.
     wire [VOICE_COUNT-1:0] synth_voice_busy;
@@ -216,8 +335,8 @@ module top #(
     poly_voice_square #(.VOICE_COUNT(VOICE_COUNT),.VOICES_PER_ENGINE(4)) u_engine (
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
-        .freq_words(voice_freq_words), .velocities(voice_velocities),
-        .timbre_sel(timbre_sel), .custom_brightness(CUSTOM_BRIGHTNESS),
+        .freq_words(voice_freq_words_bent), .velocities(voice_velocities),
+        .timbre_sel(timbre_sel), .custom_brightness(expression_brightness),
         .voice_active(voice_active), .voice_busy(synth_voice_busy),
         .busy(synth_busy), .overrun(synth_overrun),
         .alignment_error(synth_alignment_error),
@@ -232,7 +351,7 @@ module top #(
 
     button_event #(
         .DEBOUNCE_CYCLES(250000), // 50MHz 下约5ms
-        .PRESSED_LEVEL(1'b1)      // 板上按键内部下拉，按下为高
+        .PRESSED_LEVEL(1'b1)     // 按下为高电平
     ) u_vibrato_button (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
@@ -301,13 +420,9 @@ module top #(
     wire fx_next_event;
     wire fx_bypass_event;
 
-    // Two effects keys, so the effect can be switched without going through
-    // the dry state:
-    //   type key   AB13  : delay -> reverb -> chorus -> delay
-    //   bypass key T20   : dry <-> the selected effect
-    // Both keys follow the same wiring as the other buttons (internal
-    // pull-down, pressed = high).  A type press while bypassed only changes
-    // the remembered effect; the bypass key brings it up.
+    // Effects-mode key: off -> delay -> reverb -> chorus -> off.
+    // AB13 is EX_KEY.1; same wiring as the other keys (internal pull-down,
+    // pressed = high), verified on board for T18/U21/T21/Y21.
     button_event #(
         .DEBOUNCE_CYCLES(250000),
         .PRESSED_LEVEL(1'b1)
@@ -316,22 +431,22 @@ module top #(
         .button_in(button_fx_s),
         .held(), .press_event(fx_next_event), .release_event()
     );
-
     button_event #(
-        .DEBOUNCE_CYCLES(250000),
-        .PRESSED_LEVEL(1'b1)
+        .DEBOUNCE_CYCLES(250000), // 50MHz下消抖5ms
+        .PRESSED_LEVEL(1'b1)     // 按下为高
     ) u_fx_bypass_button (
-        .clk(sys_clk), .rst_n(audio_rst_n),
+        .clk(sys_clk),
+        .rst_n(audio_rst_n),
         .button_in(button_fx_bypass_s),
-        .held(), .press_event(fx_bypass_event), .release_event()
+        .held(),
+        .press_event(fx_bypass_event),
+        .release_event()
     );
 
     // The synth is mono, so both effect inputs start from the same vibrato
     // sample.  Delay/reverb/chorus then create the stereo difference.
     //
-    // The wet slider is not wired to an ADC yet.  A fixed 50% position keeps
-    // the effect audible during bring-up; replace it with slider_driver's
-    // control_value/control_strobe when the analog front end is ready.
+    // Shared ADC channels 12/13/14 control brightness/bend/wet respectively.
     audio_effects_v2 #(
         .DATA_W(16),
         .INIT_CLOCKS(32768)
@@ -348,9 +463,20 @@ module top #(
         .effect_mode(effect_mode),
         .next_event(fx_next_event),
         .bypass_toggle(fx_bypass_event),
-        .fx_wet_position(7'd64),
-        .fx_wet_valid(1'b1),
-        .fx_wet_strobe(vibrato_valid)
+        .fx_wet_position(expression_wet),
+        .fx_wet_valid(expression_wet_valid),
+        .fx_wet_strobe(expression_wet_strobe)
+    );
+    hdmi_view #(.SAMPLE_RATE_HZ(SAMPLE_RATE)) u_hdmi (
+        .sys_clk(sys_clk),
+        .sys_rst_n(rst_n),
+        .sample_valid(volume_valid),
+        .sample_l(volume_sample_l),
+        .sample_r(volume_sample_r),
+        .tmds_clk_p(tmds_clk_p),
+        .tmds_clk_n(tmds_clk_n),
+        .tmds_d_p(tmds_d_p),
+        .tmds_d_n(tmds_d_n)
     );
 
     wire signed [15:0] volume_sample_l;
@@ -374,17 +500,6 @@ module top #(
         .idata_l(volume_sample_l), .idata_r(volume_sample_r),
         .idata_valid(volume_valid),
         .bck(HP_BCK), .ws(HP_WS), .din(HP_DIN)
-    );
-
-    // HDMI 频谱/波形/XY 显示。观察点就在这里：DAC 实际装载的那一对字。
-    // 显示侧只用 rst_n（系统 POR），不跟传感器故障一起复位——屏幕会显示
-    // "无数据"，但不会反过来影响音频链路。
-    hdmi_view #(.SAMPLE_RATE_HZ(SAMPLE_RATE)) u_hdmi (
-        .sys_clk(sys_clk), .sys_rst_n(rst_n),
-        .sample_valid(volume_valid),
-        .sample_l(volume_sample_l), .sample_r(volume_sample_r),
-        .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n),
-        .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n)
     );
 
     // Existing status_rgb is timed for 50 MHz; GRB byte order, low brightness.
@@ -415,3 +530,4 @@ module top #(
     end
 `endif
 endmodule
+

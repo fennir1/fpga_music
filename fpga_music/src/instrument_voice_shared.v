@@ -5,8 +5,11 @@
 // Phase+partial envelope contexts use a synchronous 65-bit block-RAM array.
 // Small voice metadata and per-voice legacy ADSRs remain separate registers.
 // Includes the previously delivered per-timbre Q15 attenuation constants.
-// v2: trim operand latch -> two narrow registered products -> registered sum.
-// Three extra clocks per voice; no precision/rounding/coefficient changes.
+// v3: registered frequency, envelope and audio multiplier operands.
+// Reuse existing partial-loop states: seven clocks per partial are unchanged.
+// Two additional states per voice separate noise multiplication from accumulation.
+// Fixed group compute latency: 247 * VOICES_PER_ENGINE clocks after acceptance.
+// No arithmetic widths, coefficients, truncation points or external ports change.
 // Inputs for ALL slots are captured together at accepted sample_ce.
 // Live gate edges/triggers are captured even while computing other slots.
 // A trigger after the frame snapshot applies to the next frame, not the current one.
@@ -39,7 +42,7 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
         PPHASE=13, PENV=14, PSINE=15, PLEVEL=16, PADD=17,
         APPLY_ATTACK=18, APPLY_RELEASE=19, ADD_NOISE=20,
         MIX_GAIN=21, VELOCITY=22, OUTPUT_SAMPLE=23, START_VOICE=24, PFETCH=25,
-        TRIM_LOAD=26, TRIM_MULT=27, TRIM_ADD=28;
+        TRIM_LOAD=26, TRIM_MULT=27, TRIM_ADD=28, NLP_SUM=29, NSLOW_SUM=30;
 
     reg [4:0] state;
     reg [2:0] selected_timbre [0:VOICES_PER_ENGINE-1];
@@ -139,7 +142,19 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
     end endgenerate
 
     // 频率乘法独立成一拍，不能把超范围结果先截成32位再判断。
-    wire [52:0] frequency_product = frame_freq * ratio_q16;
+    reg [31:0] frequency_a;
+    reg [20:0] frequency_b;
+    wire [52:0] frequency_product = frequency_a * frequency_b;
+    // The preset decode and slot selection end at these input registers.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            frequency_a <= 32'd0;
+            frequency_b <= 21'd0;
+        end else if (state == PFETCH) begin
+            frequency_a <= frame_freq;
+            frequency_b <= ratio_q16;
+        end
+    end
     wire [53:0] rounded_frequency = {1'b0,frequency_product} + 54'd32768;
     wire [37:0] scaled_frequency = rounded_frequency[53:16];
 
@@ -170,16 +185,22 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
     reg [32:0] env_a;
     reg [24:0] env_b;
     wire [57:0] env_product = env_a * env_b;
-    always @* begin
-        env_a=33'd0; env_b=25'd0;
-        case (state)
-            ATTACK: begin env_a=attack_remaining[slot]; env_b=attack_mul_q24; end
-            RELEASE: begin env_a=release_gain[slot]; env_b=release_mul_q24; end
-            HATTACK: begin env_a=hammer_attack_remaining[slot]; env_b=hammer_attack_mul_q24; end
-            HDECAY: begin env_a=hammer_envelope[slot]; env_b=hammer_decay_mul_q24; end
-            PENV: begin env_a=envelope_previous; env_b=decay_mul_q24; end
-            default: begin end
-        endcase
+    // Prepare each independent envelope operation on its preceding edge.
+    // PPHASE is available for envelope operands while the sine ROM is queried.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            env_a <= 33'd0;
+            env_b <= 25'd0;
+        end else begin
+            case (state)
+                META: begin env_a<=attack_remaining[slot]; env_b<=attack_mul_q24; end
+                ATTACK: begin env_a<=release_gain[slot]; env_b<=release_mul_q24; end
+                RELEASE: begin env_a<=hammer_attack_remaining[slot]; env_b<=hammer_attack_mul_q24; end
+                HATTACK: begin env_a<=hammer_envelope[slot]; env_b<=hammer_decay_mul_q24; end
+                PPHASE: begin env_a<=envelope_previous; env_b<=decay_mul_q24; end
+                default: begin end
+            endcase
+        end
     end
 
     // 音频、噪声滤波和增益逐拍复用同一组有符号乘法逻辑。
@@ -192,56 +213,87 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
     wire signed [39:0] product_q16 = signal_product[55:16];
     wire signed [39:0] product_q31 = signal_product[70:31];
     wire signed [39:0] product_q32 = signal_product[71:32];
+    // Keep the original 33-bit increment and 32-bit state truncations.
+    reg signed [32:0] noise_delta;
     wire signed [32:0] noise_lp_sum =
-        $signed({noise_lp[slot][31],noise_lp[slot]}) + $signed(signal_product[47:15]);
+        $signed({noise_lp[slot][31],noise_lp[slot]}) + noise_delta;
     wire signed [32:0] noise_slow_sum =
-        $signed({noise_slow[slot][31],noise_slow[slot]}) + $signed(signal_product[47:15]);
+        $signed({noise_slow[slot][31],noise_slow[slot]}) + noise_delta;
     wire signed [31:0] noise_white = {noise_lfsr[slot][15:0],16'd0};
-    always @* begin
-        signal_a=40'sd0; signal_b=34'sd0;
-        case (state)
-            NLP: begin
-                signal_a=$signed(noise_white)-$signed(noise_lp[slot]);
-                signal_b=34'sd11469;
-            end
-            NSLOW: begin
-                signal_a=$signed(noise_lp[slot])-$signed(noise_slow[slot]);
-                signal_b=34'sd1311;
-            end
-            NLEVEL: begin
-                signal_a=$signed(noise_lp[slot])-$signed(noise_slow[slot]);
-                signal_b=$signed({1'b0,hammer_level_q15});
-            end
-            NDECAY: begin
-                signal_a=term; signal_b=$signed({1'b0,hammer_envelope[slot]});
-            end
-            NATTACK: begin
-                signal_a=term;
-                signal_b=$signed({1'b0,(ONE-hammer_attack_remaining[slot])});
-            end
-            PSINE: begin
-                signal_a=$signed(sine_sample);
-                signal_b=$signed({1'b0,partial_env_current});
-            end
-            PLEVEL: begin signal_a=term; signal_b=$signed({1'b0,level_q15}); end
-            APPLY_ATTACK: begin
-                if (frame_timbre < 3'd2) begin
-                    signal_a=$signed(legacy_sample_latched);
-                    signal_b=$signed({1'b0,legacy_gain});
-                end else begin
-                    signal_a=accumulator;
-                    signal_b=$signed({1'b0,(ONE-attack_remaining[slot])});
+    wire noise_enabled = additive_active[slot] && hammer_enable &&
+                         (sample_age[slot] < hammer_length_samples);
+    wire signed [31:0] noise_lp_next = noise_enabled ? noise_lp_sum[31:0] : 32'sd0;
+    wire signed [31:0] noise_slow_next = noise_enabled ? noise_slow_sum[31:0] : 32'sd0;
+    wire [32:0] partial_env_next = frame_trigger ? ONE : env_product[56:24];
+    wire signed [39:0] attack_result = (frame_timbre < 3'd2) ? product_q16 :
+        (additive_active[slot] ? product_q32 : 40'sd0);
+    wire signed [39:0] noise_added = (frame_timbre >= 3'd2) ? term + hammer_sample : term;
+
+    // Audio multiplier inputs are registers, not a combinational state/slot mux.
+    // Forward dependent products directly into the next operation's input reg.
+    // This is one multiplication per cycle, never two cascaded multipliers.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            signal_a <= 40'sd0;
+            signal_b <= 34'sd0;
+        end else begin
+            case (state)
+                HDECAY: begin
+                    signal_a <= $signed(noise_white) - $signed(noise_lp[slot]);
+                    signal_b <= 34'sd11469;
                 end
-            end
-            APPLY_RELEASE: begin
-                signal_a=term; signal_b=$signed({1'b0,release_gain[slot]});
-            end
-            MIX_GAIN: begin signal_a=term; signal_b=$signed({1'b0,mix_gain_q15}); end
-            VELOCITY: begin
-                signal_a=term; signal_b=$signed({1'b0,frame_velocity});
-            end
-            default: begin end
-        endcase
+                NLP_SUM: begin
+                    // Use the just-computed LP value, including its 32-bit wrap.
+                    signal_a <= $signed(noise_lp_next) - $signed(noise_slow[slot]);
+                    signal_b <= 34'sd1311;
+                end
+                NSLOW_SUM: begin
+                    signal_a <= $signed(noise_lp[slot]) - $signed(noise_slow_next);
+                    signal_b <= $signed({1'b0,hammer_level_q15});
+                end
+                NLEVEL: begin
+                    signal_a <= product_q31;
+                    signal_b <= $signed({1'b0,hammer_envelope[slot]});
+                end
+                NDECAY: begin
+                    signal_a <= product_q32;
+                    signal_b <= $signed({1'b0,(ONE-hammer_attack_remaining[slot])});
+                end
+                PENV: begin
+                    // Sine data is already registered by the PPHASE edge.
+                    // Bypass partial_env_current's same-edge NBA, using its next value.
+                    signal_a <= $signed(sine_sample);
+                    signal_b <= $signed({1'b0,partial_env_next});
+                end
+                PSINE: begin
+                    signal_a <= partial_enabled ? product_q32 : 40'sd0;
+                    signal_b <= $signed({1'b0,level_q15});
+                end
+                PADD: if (partial_index == 5'd31) begin
+                    if (frame_timbre < 3'd2) begin
+                        signal_a <= $signed(legacy_sample_latched);
+                        signal_b <= $signed({1'b0,legacy_gain});
+                    end else begin
+                        // The last partial is added to accumulator on this same edge.
+                        signal_a <= accumulator + term;
+                        signal_b <= $signed({1'b0,(ONE-attack_remaining[slot])});
+                    end
+                end
+                APPLY_ATTACK: begin
+                    signal_a <= attack_result;
+                    signal_b <= $signed({1'b0,release_gain[slot]});
+                end
+                ADD_NOISE: begin
+                    signal_a <= noise_added;
+                    signal_b <= $signed({1'b0,mix_gain_q15});
+                end
+                MIX_GAIN: begin
+                    signal_a <= product_q15;
+                    signal_b <= $signed({1'b0,frame_velocity});
+                end
+                default: begin end
+            endcase
+        end
     end
 
     // Per-timbre attenuation, Q15. Reference: full envelope, brightness=96.
@@ -255,8 +307,6 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
             3'd3: timbre_trim = 17'sd32768;
             3'd4: timbre_trim = 17'sd16280;
             3'd5: timbre_trim = 17'sd22093;
-            // 测试音色已经是 32 路等幅小信号，这里保持单位增益。
-            3'd6: timbre_trim = 17'sd32768;
             default: timbre_trim = 17'sd0;
         endcase
     end
@@ -275,9 +325,10 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
     wire signed [56:0] trimmed_sample = trimmed_product >>> 15;
 
     // One synchronous read and one synchronous write port; no bulk reset.
-    // PFETCH -> PFREQ -> PPHASE(query sine) -> PENV(write state) -> PSINE.
-    // New synchronous sine_rom returns after the PPHASE edge; PSINE uses it
-    // two edges later, so no extra sine pipeline or sample-valid delay is needed.
+    // PFETCH(read RAM + latch frequency) -> PFREQ(frequency product)
+    // -> PPHASE(query sine + latch envelope) -> PENV(write RAM + latch audio)
+    // -> PSINE(envelope product + latch level operands) -> PLEVEL -> PADD.
+    // Sine data appears after PPHASE and is captured at PENV. No extra partial state.
     always @(posedge clk) begin
         if (rst_n && state==PFETCH)
             partial_q <= partial_ram[partial_address];
@@ -306,6 +357,7 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
             partial_index<=5'd0; partial_step<=32'd0; partial_enabled<=1'b0;
             accumulator<=40'sd0; term<=40'sd0; hammer_sample<=40'sd0;
             legacy_sample_latched<=16'sd0;
+            noise_delta<=33'sd0;
 
             slot<=0; snap_gate<=0; snap_trigger<=0; snap_freq<=0;
             snap_velocity<=0; snap_timbre<=0; snap_brightness<=0; voice_samples<=0;
@@ -414,20 +466,23 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
                     state<=NLP;
                 end
                 NLP: begin
-                    if (additive_active[slot] && hammer_enable &&
-                        sample_age[slot] < hammer_length_samples) begin
-                        noise_lp[slot]<=noise_lp_sum[31:0];
+                    noise_delta <= $signed(signal_product[47:15]);
+                    state <= NLP_SUM;
+                end
+                NLP_SUM: begin
+                    noise_lp[slot] <= noise_lp_next;
+                    if (noise_enabled)
                         noise_lfsr[slot]<={noise_lfsr[slot][30:0],
                             noise_lfsr[slot][31]^noise_lfsr[slot][21]^noise_lfsr[slot][1]^noise_lfsr[slot][0]};
-                    end else noise_lp[slot]<=32'sd0;
-                    state<=NSLOW;
+                    state <= NSLOW;
                 end
                 NSLOW: begin
-                    if (additive_active[slot] && hammer_enable &&
-                        sample_age[slot] < hammer_length_samples)
-                        noise_slow[slot]<=noise_slow_sum[31:0];
-                    else noise_slow[slot]<=32'sd0;
-                    state<=NLEVEL;
+                    noise_delta <= $signed(signal_product[47:15]);
+                    state <= NSLOW_SUM;
+                end
+                NSLOW_SUM: begin
+                    noise_slow[slot] <= noise_slow_next;
+                    state <= NLEVEL;
                 end
                 NLEVEL: begin term<=product_q31; state<=NDECAY; end
                 NDECAY: begin term<=product_q32; state<=NATTACK; end
@@ -449,7 +504,7 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
                 end
                 PPHASE: state<=PENV;
                 PENV: begin
-                    partial_env_current <= frame_trigger ? ONE : env_product[56:24];
+                    partial_env_current <= partial_env_next;
                     state<=PSINE;
                 end
                 PSINE: begin
@@ -466,8 +521,7 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
                     end
                 end
                 APPLY_ATTACK: begin
-                    if (frame_timbre < 3'd2) term<=product_q16;
-                    else term<=additive_active[slot] ? product_q32 : 40'sd0;
+                    term <= attack_result;
                     state<=APPLY_RELEASE;
                 end
                 APPLY_RELEASE: begin
@@ -520,4 +574,3 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
         end
     end
 endmodule
-

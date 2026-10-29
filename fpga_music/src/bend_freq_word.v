@@ -32,3 +32,4 @@ module bend_freq_word (
         else        bent_freq_word <= sum[31:0];
     end
 endmodule
+

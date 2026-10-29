@@ -21,7 +21,7 @@
 // 采样率假设：滑杆前端约 200 Hz 更新一次；本模块内部在 50 MHz 时钟下做
 // 斜率平滑，因此对前端更新间隔不敏感。
 // ============================================================================
-module performance_controls #(
+module slider_controls #(
     parameter integer CLK_HZ            = 50_000_000,
     parameter integer BEND_CENTER       = 64,
     parameter integer BEND_DEADZONE     = 2,
@@ -161,3 +161,4 @@ module performance_controls #(
     end
 `endif
 endmodule
+
