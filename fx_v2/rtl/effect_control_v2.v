@@ -1,28 +1,42 @@
 `timescale 1ns/1ps
 // ============================================================================
-// effect_control_v2.v -- effect mode selection for the independent-slider
-// effects subsystem.
+// effect_control_v2.v -- effect type selection and bypass for the
+// independent-slider effects subsystem.
 //
 // Modes
-//   0 OFF, 1 DELAY, 2 REVERB, 3 CHORUS, then back to OFF.
+//   0 OFF (dry), 1 DELAY, 2 REVERB, 3 CHORUS
 //
-// next_event is the debounced button press.  requested_mode changes on the
-// press; effect_mode changes only on an audio-sample boundary while the wet
-// gain is exactly zero.  That gives a click-free transition:
+// Two keys
+//   next_event     effect-type key.  Cycles DELAY -> REVERB -> CHORUS ->
+//                  DELAY.  OFF is deliberately not in this cycle, so changing
+//                  the effect never has to pass through the dry state.
+//   bypass_toggle  bypass key.  Toggles dry <-> the selected effect.  The
+//                  selected effect is remembered while bypassed, so the type
+//                  key can pre-select silently.
 //
-//   press -> wet_mute=1 -> fx_wet_control fades wet to 0
-//         -> effect_mode commits -> wet_mute=0 -> wet fades back up
+// Switching
+//   requested_mode changes on a key press; effect_mode changes only on an
+//   audio-sample boundary while the wet gain is exactly zero.  That gives a
+//   click-free transition:
 //
-// If the button is pressed several times during the fade, the latest request
-// wins; requests coalesce instead of queueing.
+//     press -> wet_mute=1 -> fx_wet_control fades wet to 0
+//           -> effect_mode commits -> wet_mute=0 -> wet fades back up
 //
-// wet_mute also forces dry-only while the selected engine is not ready
-// (effect_ready low, for example during the reverb BRAM clear).
+//   If a key is pressed several times during the fade, the latest request
+//   wins; requests coalesce instead of queueing.
+//
+//   wet_mute also forces dry-only while the selected engine is not ready
+//   (effect_ready low, for example during the reverb BRAM clear).
+//
+// Reset
+//   selected_mode = REVERB, bypass = 1 (dry).  The first bypass press
+//   therefore brings up reverb.
 // ============================================================================
 module effect_control_v2 (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       next_event,
+    input  wire       bypass_toggle,
     input  wire       sample_en,
     input  wire [8:0] wet_gain_q8,
     input  wire       effect_ready,
@@ -33,8 +47,35 @@ module effect_control_v2 (
     output wire       switching
 );
 
-    wire [1:0] request_now = next_event ? (requested_mode + 2'd1)
-                                        : requested_mode;
+    // Selected effect while bypassed.  Never 0; the dry state lives in
+    // `bypass`, not in this register.
+    reg [1:0] selected_mode;
+    reg       bypass;          // 1 = dry only
+
+    // Effect-type cycle: DELAY -> REVERB -> CHORUS -> DELAY.
+    function [1:0] next_type_mode;
+        input [1:0] cur;
+        begin
+            case (cur)
+                2'd1:    next_type_mode = 2'd2; // DELAY  -> REVERB
+                2'd2:    next_type_mode = 2'd3; // REVERB -> CHORUS
+                default: next_type_mode = 2'd1; // CHORUS/OFF -> DELAY
+            endcase
+        end
+    endfunction
+
+    wire [1:0] sel_next    = next_event ? next_type_mode(selected_mode)
+                                        : selected_mode;
+    wire       bypass_next = bypass_toggle ? ~bypass : bypass;
+
+    // A type press while bypassed only updates selected_mode; it must not
+    // bring the wet path up.  A bypass press requests either dry or the
+    // selected effect.
+    wire [1:0] request_now =
+        bypass_toggle ? (bypass_next ? 2'd0 : sel_next) :
+        next_event    ? (bypass      ? 2'd0 : sel_next) :
+                        requested_mode;
+
     wire       pending_now = (request_now != effect_mode);
 
     assign wet_mute  = pending_now || (effect_mode == 2'd0) || !effect_ready;
@@ -42,6 +83,8 @@ module effect_control_v2 (
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            selected_mode  <= 2'd2; // REVERB
+            bypass         <= 1'b1; // start dry
             requested_mode <= 2'd0;
             effect_mode    <= 2'd0;
             mode_changed   <= 1'b0;
@@ -49,6 +92,12 @@ module effect_control_v2 (
             mode_changed <= 1'b0;
 
             if (next_event)
+                selected_mode <= sel_next;
+
+            if (bypass_toggle)
+                bypass <= bypass_next;
+
+            if (next_event || bypass_toggle)
                 requested_mode <= request_now;
 
             // Only commit when the wet path has reached silence, so the old

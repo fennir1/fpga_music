@@ -16,7 +16,8 @@
 //
 // Control
 // -------
-//   next_event       debounced effect-mode button
+//   next_event       debounced effect-type button (DELAY/REVERB/CHORUS)
+//   bypass_toggle    debounced bypass button (dry <-> selected effect)
 //   fx_wet_*         dedicated effects slider (already sampled/debounced)
 //
 // The wrapper contains no ADC, button synchroniser, DAC or gain control.
@@ -50,8 +51,11 @@ module audio_effects_v2 #(
     output wire                         fx_ready,
     output wire [1:0]                   effect_mode,
 
-    // Effect-mode button (debounced, one-clock press_event pulse)
+    // Effect-type button (debounced, one-clock press_event pulse)
     input  wire                         next_event,
+
+    // Bypass button (debounced, one-clock press_event pulse)
+    input  wire                         bypass_toggle,
 
     // Dedicated effects slider (0..127)
     input  wire [6:0]                   fx_wet_position,
@@ -125,6 +129,7 @@ module audio_effects_v2 #(
         .clk(clk),
         .rst_n(rst_n),
         .next_event(next_event),
+        .bypass_toggle(bypass_toggle),
         .sample_en(sample_en_i),
         .wet_gain_q8(wet_gain_q8),
         .effect_ready(fx_ready),

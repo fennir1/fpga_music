@@ -101,13 +101,17 @@ input wire       fx_wet_strobe;    // 单周期更新脉冲
 - 湿声增益每 8 个采样变化 1 个 Q8 码，满量程约 43 ms，避免拉杆时出现 zipper noise；
 - 模式切换或效果引擎未 ready 时，`wet_mute` 强制目标为 0，先淡出再切换。
 
-模式：
+双键：
 
 ```text
-关闭(0) -> 延迟(1) -> 混响(2) -> 合唱(3) -> 关闭
+类型键 next_event     : 延迟(1) -> 混响(2) -> 合唱(3) -> 延迟(1)
+旁通键 bypass_toggle  : 干声(0) <-> 当前选中的效果
 ```
 
-`next_event` 接已有的 `button_event.press_event`。按键只改变 `requested_mode`；`effect_mode` 要等湿声降到 0 才提交。如果淡出期间连续按键，最新请求生效，不排队。
+- 复位：选中混响、旁通打开（干声），第一次按旁通键出来的是混响；
+- 类型键只在三个效果之间循环，OFF 不在循环里，所以换效果不会先经过干声；
+- 旁通时按类型键只改选中项，不发声；再按旁通键才把选中的效果推上来；
+- 两个键都只改变 `requested_mode`；`effect_mode` 要等湿声降到 0 才提交。如果淡出期间连续按键，最新请求生效，不排队。
 
 这样效果器滑杆和“灵活音色”滑杆、滑音滑杆互不冲突。
 
@@ -124,7 +128,7 @@ fx_v2/
     audio_reverb_fdn.v    # 8 线 FDN 混响
     audio_delay_v2.v      # 立体声 ping-pong 延迟
     audio_chorus_v2.v     # 立体声正交合唱
-    effect_control_v2.v   # 四模式切换 + 淡出/提交
+    effect_control_v2.v   # 类型循环 + 旁通 + 淡出/提交
     audio_effects_v2.v    # 立体声 dry/wet 混合 wrapper
   sim/
     tb_fx_v2.v            # 延迟/混响/合唱回归 + 模式切换测试
@@ -210,7 +214,7 @@ C:\Users\gzgz5\anaconda3\python.exe make_compare.py
    - 效果器输入暂时把 `vibrato_sample` 同时接到 L/R；延迟、混响、合唱自己产生立体声差异；
    - 效果器滑杆尚未接 ADC，`fx_wet_position` 临时固定为 `7'd64`（约 50% 湿声）。
    - `music_pt8211_tx_stereo` 已用 Icarus 验证：连续两帧重建为 `L=0x1234, R=0xABCD`，WS 在第 1 位为 0、第 17 位为 1。
-2. **模式按键**：使用板上 `EX_KEY.1`（AB13，S2），经 `button_event` 5 ms 消抖后接 `next_event`；与板上其他按键一致，内部下拉、按下为高（`PULL_MODE=DOWN` + `PRESSED_LEVEL=1`）。T18 仍是音色键。
+2. **模式按键**：`EX_KEY.1`（AB13，S2）经 `button_event` 5 ms 消抖后接类型键 `next_event`，内部下拉、按下为高（`PULL_MODE=DOWN` + `PRESSED_LEVEL=1`）。旁通键 `bypass_toggle` 还需要一个空闲 IO（建议脚踏，常开对地，内部上拉、`PRESSED_LEVEL=0`），硬件接好后才能上板；T18 仍是音色键。
 3. **资源与整机时序**：已用 Gowin V1.9.12.04 对完整 `top` 跑通综合、布局布线、时序分析和 bitstream：
    - Logic 21,909/138,240（17,858 LUT + 4,051 ALU）
    - Register 14,816/139,095
