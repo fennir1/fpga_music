@@ -11,6 +11,8 @@ __pycache__/
 fpga_music/sim/*.vvp
 fpga_music/sim/*.raw
 fpga_music/sim/*.wav
+fpga_music/sim/*.vcd
+fpga_music/sim/*.ppm
 
 # ---- video_v 仿真产物（源码要上传，波形/可执行不要）----
 video_v/sim/*.vvp
