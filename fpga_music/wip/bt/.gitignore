@@ -1,0 +1,5 @@
+# 仿真产物
+build/
+*.vcd
+*.out
+*.log

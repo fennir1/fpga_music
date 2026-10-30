@@ -33,7 +33,11 @@
 // ============================================================================
 module sequencer_core #(
     // 八度档位的参考音；槽位固定是 note%12，和 BASE_NOTE 无关。
-    parameter integer BASE_NOTE = 60
+    parameter integer BASE_NOTE = 60,
+    // 1 = 曲库接到蓝牙下载槽（song_sel==8 时读一片可写 RAM）
+    // 0 = 只读内置 ROM，和加蓝牙之前完全一样
+    // 默认 0，所以原来那些 testbench 不用改也能编译运行。
+    parameter integer USE_BT_RAM = 0
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -42,6 +46,15 @@ module sequencer_core #(
     input  wire        run,
     input  wire        restart,
     input  wire        loop_en,
+
+    // ---- 下载槽写口（USE_BT_RAM=0 时不接，留着悬空即可）----
+    input  wire        dl_wr_en,
+    input  wire [7:0]  dl_wr_addr,
+    input  wire [35:0] dl_wr_data,
+    input  wire        dl_valid,
+    input  wire [7:0]  dl_events,
+    input  wire [15:0] dl_fpt,
+    input  wire [15:0] dl_length,
 
     output reg  [11:0] seq_gate,
     output wire [11:0] seq_on,
@@ -74,14 +87,32 @@ module sequencer_core #(
     wire [7:0]  song_events;
     wire [15:0] frames_per_tick;
 
-    song_rom u_rom (
-        .clk(clk), .song_sel(song_sel), .addr(rom_addr), .data(rom_data)
-    );
+    // 两个分支只有实例不同：默认用只读 ROM，接了蓝牙就换成带写口的替身。
+    // 替身对外端口和原来完全一致，上层其它代码一行都不用改。
+    generate
+    if (USE_BT_RAM) begin : g_bt_rom
+        bt_song_ram #(.MAX_EVENTS(256)) u_rom (
+            .clk(clk), .song_sel(song_sel), .addr(rom_addr), .data(rom_data),
+            .wr_en(dl_wr_en), .wr_addr(dl_wr_addr), .wr_data(dl_wr_data)
+        );
 
-    song_info u_info (
-        .song_sel(song_sel), .events(song_events),
-        .frames_per_tick(frames_per_tick), .length_ticks()
-    );
+        bt_song_info u_info (
+            .song_sel(song_sel), .events(song_events),
+            .frames_per_tick(frames_per_tick), .length_ticks(),
+            .dl_valid(dl_valid), .dl_events(dl_events),
+            .dl_fpt(dl_fpt), .dl_length(dl_length)
+        );
+    end else begin : g_plain_rom
+        song_rom u_rom (
+            .clk(clk), .song_sel(song_sel), .addr(rom_addr), .data(rom_data)
+        );
+
+        song_info u_info (
+            .song_sel(song_sel), .events(song_events),
+            .frames_per_tick(frames_per_tick), .length_ticks()
+        );
+    end
+    endgenerate
 
     // ------------------------------------------------------------------
     // 预取：始终持有"当前、下一个、再下一个"三个事件

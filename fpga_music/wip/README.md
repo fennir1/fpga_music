@@ -17,6 +17,10 @@
 | `lcd/lcd_status.v` | 画面布局 + 刷屏状态机（对外 6 根引脚） | `sim/tb_lcd_status.v` PASS（76800 像素全对） |
 | `touch_audio.cst` | 引脚约束：7 个按键重排 + 压力/滑杆给 LCD 让位 + LCD 6 根 SPI | 综合时报不冲突即可 |
 | `sources.f` | 综合文件清单（含那 5 个 lcd 文件） | 见下面"合并办法" |
+| `bt/*.v` | 蓝牙：串口收发、命令解析、曲谱下载槽、键位表、演奏回显、上行仲裁 | `wip/bt/run_tb.sh` 13/13 PASS |
+
+蓝牙那一套的接线说明和协议差异在 **`docs/bluetooth/bt_handoff.md`**，
+接口正本（App 端看的）是 `docs/bluetooth/bt_protocol.md`。两者冲突时以交接文档第 5 节为准。
 
 `note_merge.v`、`song_control.v`、`led_guide.v`、`ws2812_chain.v` 是之前就提过、
 已经在 `src/` 里的，不在这里。
@@ -61,11 +65,13 @@ iverilog -g2005 -o tb_lcd.vvp tb_lcd_status.v \
 ## 定稿后怎么并回 src/
 
 1. `sequencer/` 三个文件 → `src/sequencer/`（其中两个是覆盖，`note_map.v` 是新增）
-2. `lcd/` 整个目录 → `src/lcd/`
-3. `touch_audio.cst` → `src/touch_audio.cst`
-4. `sources.f` → `src/sources.f`，然后 `sh synth/gen_run_syn.sh` 重新生成 `synth/run_syn.tcl`
-5. `tools/song2rom.py` 里的 `out_path` 从 `wip/sequencer` 改回 `src/sequencer`
-6. `docs/led_guide_handoff.md`、`docs/lcd_handoff.md` 里的 `wip/` 路径改回 `src/`
-7. 删掉这个目录
+2. `bt/` 整个目录 → `src/bt/`（`docs/bluetooth/bt_handoff.md` 里已经按这个路径写了）
+3. `lcd/` 整个目录 → `src/lcd/`
+4. `touch_audio.cst` → `src/touch_audio.cst`
+5. `sources.f` → `src/sources.f`，然后 `sh synth/gen_run_syn.sh` 重新生成 `synth/run_syn.tcl`
+6. `tools/song2rom.py` 里的 `out_path` 从 `wip/sequencer` 改回 `src/sequencer`
+7. `docs/led_guide_handoff.md`、`docs/lcd_handoff.md`、`docs/bluetooth/bt_handoff.md`
+   里的 `wip/` 路径改回 `src/`
+8. 删掉这个目录
 
 `top.v` 的接线片段在 `docs/led_guide_handoff.md` 第 3 节和 `docs/lcd_handoff.md` 第 3、4 节。
