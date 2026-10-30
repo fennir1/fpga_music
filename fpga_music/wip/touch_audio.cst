@@ -1,0 +1,146 @@
+//Copyright (C)2014-2026 Gowin Semiconductor Corporation.
+//All rights reserved. 
+//File Title: Physical Constraints file
+//Tool Version: V1.9.12.04 (64-bit)
+//Part Number: GW5AST-LV138PG484AC1/I0
+//Device: GW5AST-138
+//Device Version: B
+//Created Time: Thu 10 29 16:42:35 2026
+
+
+IO_LOC "uart_tx_out" U15;
+IO_PORT "uart_tx_out" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "rgb_out" J16;
+IO_PORT "rgb_out" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "PA_EN" AB16;
+IO_PORT "PA_EN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "HP_DIN" AA16;
+IO_PORT "HP_DIN" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "HP_WS" AB17;
+IO_PORT "HP_WS" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "HP_BCK" Y17;
+IO_PORT "HP_BCK" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "mpr_sda" R17;
+IO_PORT "mpr_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "mpr_scl" P16;
+IO_PORT "mpr_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC "enc_b" R19;
+IO_PORT "enc_b" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "enc_a" P19;
+IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+// ---- 7 个按键，按队友 FPGA(1).md 的 PMOD 接线表排 ----
+// 端口名描述的是"功能"，绑到哪个球是这张表的事，top.v 不用动。
+
+// 按钮1 八度＋：PMOD0 第6脚
+IO_LOC "button_octave_up_s" T18;
+IO_PORT "button_octave_up_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 按钮2 八度－：PMOD0 第10脚
+IO_LOC "button_octave_down_s" U21;
+IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 按钮3 音色切换：PMOD1 第11脚
+IO_LOC "button_timbre_s" Y21;
+IO_PORT "button_timbre_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 按钮5 效果器选择：PMOD1 第7脚（原来这个球没用过）
+IO_LOC "button_fx_s" AA20;
+IO_PORT "button_fx_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 按钮6：PMOD1 第8脚。她表里写"引导模式"，实际接的是效果器旁通
+IO_LOC "button_fx_bypass_s" AA21;
+IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 按钮7 颤音：PMOD0 第9脚。她文档里这个脚同时写着"按钮7"和"编码器SW"，
+// 应该是编码器的按压开关当颤音键用（按住旋钮才颤音）
+IO_LOC "button_vibrato_s" T21;
+IO_PORT "button_vibrato_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+// 按钮4 和弦模式：Y22。功能废止，这个球先空着不分配
+
+// Pressure0: J13 P16 / N15
+IO_LOC "sensor_adc_p[0]" B20;
+IO_LOC "sensor_adc_n[0]" A20;
+IO_PORT "sensor_adc_p[0]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[0]" PULL_MODE=NONE;
+// Pressure1: J13 P18 / N17
+IO_LOC "sensor_adc_p[1]" B21;
+IO_LOC "sensor_adc_n[1]" A21;
+IO_PORT "sensor_adc_p[1]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[1]" PULL_MODE=NONE;
+// Pressure2: J13 P20 / N19
+IO_LOC "sensor_adc_p[2]" B17;
+IO_LOC "sensor_adc_n[2]" B18;
+IO_PORT "sensor_adc_p[2]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[2]" PULL_MODE=NONE;
+// Pressure3: J13 P22 / N21
+IO_LOC "sensor_adc_p[3]" D17;
+IO_LOC "sensor_adc_n[3]" C17;
+IO_PORT "sensor_adc_p[3]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[3]" PULL_MODE=NONE;
+// 压力4：J13 第30/29脚（对应队友接线表 FSR1）
+IO_LOC "sensor_adc_p[4]" F13;
+IO_LOC "sensor_adc_n[4]" F14;
+IO_PORT "sensor_adc_p[4]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[4]" PULL_MODE=NONE;
+// 压力5：J13 第40/39脚（对应队友接线表 FSR12）
+IO_LOC "sensor_adc_p[5]" C18;
+IO_LOC "sensor_adc_n[5]" C19;
+IO_PORT "sensor_adc_p[5]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[5]" PULL_MODE=NONE;
+// Pressure6: J13 P24 / N23
+IO_LOC "sensor_adc_p[6]" A18;
+IO_LOC "sensor_adc_n[6]" A19;
+IO_PORT "sensor_adc_p[6]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[6]" PULL_MODE=NONE;
+// Pressure7: J13 P26 / N25
+IO_LOC "sensor_adc_p[7]" D14;
+IO_LOC "sensor_adc_n[7]" D15;
+IO_PORT "sensor_adc_p[7]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[7]" PULL_MODE=NONE;
+// Pressure8: J13 P28 / N27
+IO_LOC "sensor_adc_p[8]" E16;
+IO_LOC "sensor_adc_n[8]" D16;
+IO_PORT "sensor_adc_p[8]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[8]" PULL_MODE=NONE;
+// Pressure9: J13 P32 / N31
+IO_LOC "sensor_adc_p[9]" F16;
+IO_LOC "sensor_adc_n[9]" E17;
+IO_PORT "sensor_adc_p[9]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[9]" PULL_MODE=NONE;
+// Pressure10: J13 P36 / N35
+IO_LOC "sensor_adc_p[10]" D20;
+IO_LOC "sensor_adc_n[10]" C20;
+IO_PORT "sensor_adc_p[10]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[10]" PULL_MODE=NONE;
+// Pressure11: J13 P38 / N37
+IO_LOC "sensor_adc_p[11]" E19;
+IO_LOC "sensor_adc_n[11]" D19;
+IO_PORT "sensor_adc_p[11]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[11]" PULL_MODE=NONE;
+// Slider0 brightness: J13 P2 / N1
+IO_LOC "sensor_adc_p[12]" E13;
+IO_LOC "sensor_adc_n[12]" E14;
+IO_PORT "sensor_adc_p[12]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[12]" PULL_MODE=NONE;
+// 滑杆1（弯音）：J13 第10/9脚。原来在 4/3 脚，让给 LCD 了
+IO_LOC "sensor_adc_p[13]" B15;
+IO_LOC "sensor_adc_n[13]" B16;
+IO_PORT "sensor_adc_p[13]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[13]" PULL_MODE=NONE;
+// 滑杆2（湿度）：J13 第14/13脚。原来在 6/5 脚，让给 LCD 了
+IO_LOC "sensor_adc_p[14]" A15;
+IO_LOC "sensor_adc_n[14]" A16;
+IO_PORT "sensor_adc_p[14]" PULL_MODE=NONE;
+IO_PORT "sensor_adc_n[14]" PULL_MODE=NONE;
+
+IO_LOC "mpr_irq_n" R18;
+IO_PORT "mpr_irq_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "key_reset_n" AA13;
+IO_PORT "key_reset_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC "sys_clk" V22;
+IO_PORT "sys_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+CLOCK_LOC "sys_clk_d" BUFG = CLK;
+
+IO_LOC "tmds_d_p[0]" J14,H14;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d_p[1]" J15,H15;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_d_p[2]" K17,J17;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC "tmds_clk_p" G15,G16;
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
