@@ -68,6 +68,12 @@ module bt_song_writer #(
     localparam [31:0] C_SE = 32'h5345_0000;   // "SE"
     localparam [31:0] C_SA = 32'h5341_0000;   // "SA"
 
+    // 一次下载最多能声明多少条事件。
+    // RAM 有 MAX_EVENTS 个槽，但 expected / count / dl_events 都是 8 位：
+    // 声明 256 会被截成 0，SB 收下了，第一条 E 反而立刻撞上 count >= expected。
+    // 所以会话上限取 MAX_EVENTS-1，且不超过 255。
+    localparam integer MAX_DL = (MAX_EVENTS - 1 < 255) ? (MAX_EVENTS - 1) : 255;
+
     // 和 bt_uplink_fmt 里的消息编号保持一致
     localparam [3:0] M_OK   = 4'd0,
                      M_RDY  = 4'd2,
@@ -142,7 +148,7 @@ module bt_song_writer #(
                 C_SB: begin
                     if (arg_cnt != 3'd2) begin
                         reply(M_ERR, ERR_ARGS);
-                    end else if (a0 < 16'sd1 || a0 > MAX_EVENTS) begin
+                    end else if (a0 < 16'sd1 || a0 > MAX_DL) begin
                         reply(M_ERR, ERR_FULL);          // 一首歌装不下这么多
                     end else if (a1 < 16'sd1) begin
                         reply(M_ERR, ERR_RANGE);         // 速度不能是 0

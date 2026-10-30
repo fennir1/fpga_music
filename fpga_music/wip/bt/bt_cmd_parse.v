@@ -29,6 +29,11 @@
 //   参数     十进制；负号只允许出现在参数开头
 //   空参数   T,  或  ,12  → ok = 0
 //   多参数   超过 4 个 → ok = 0
+//   超范围   超出 -32768 ~ 32767 → ok = 0
+//            参数寄存器是有符号 16 位，再大就装不下。不能靠截断后交给
+//            各命令自己查范围：截断会把值变成一个"看起来合法"的负数或小数
+//            （-65534 → +2），范围检查就漏过去了。正常参数里最大的是
+//            起始 tick，上限 32767（约 682 拍），够用。
 // ============================================================================
 module bt_cmd_parse #(
     parameter integer MAX_LEN = 64
@@ -62,11 +67,15 @@ module bt_cmd_parse #(
     reg [2:0]  clen;
     reg        in_arg;      // 已经越过第一个逗号
     reg [2:0]  rcnt;        // 已提交的参数个数，饱和在 4
-    reg [15:0] val;
+    reg [15:0] val;         // 当前参数已累积的值（未经过符号处理）
     reg        neg;
     reg        has_digit;
 
     wire [7:0] c = rd_data;
+
+    // val*10+digit 用 20 位算（最大 65535*10+9，19 位就够，留一位余量）。
+    // 用 16 位算会回绕：65536 变成 0，再乘什么都还是 0，范围检查就形同虚设。
+    wire [19:0] val_next = ({4'd0, val} << 3) + ({4'd0, val} << 1) + {16'd0, c - 8'h30};
     wire is_alpha = (c >= 8'h41) && (c <= 8'h5A);
     wire is_qmark = (c == 8'h3F);
     wire is_digit = (c >= 8'h30) && (c <= 8'h39);
@@ -76,16 +85,26 @@ module bt_cmd_parse #(
     // 把当前累积值提交成第 rcnt 个参数。
     // 超过 4 个就只报错，不再占位，这样 arg_cnt 保持在 4 而不是回绕成 0。
     task commit_arg;
+        reg signed [16:0] sv;       // 17 位有符号：能装 -65535..65535，先算再判范围
         begin
+            sv = neg ? -$signed({1'b0, val}) : $signed({1'b0, val});
+
             if (rcnt == 3'd4) begin
-                ok <= 1'b0;             // 参数过多
+                ok <= 1'b0;             // 参数过多，不占位
             end else begin
-                case (rcnt)
-                    3'd0: a0 <= neg ? -$signed({1'b0, val}) : $signed({1'b0, val});
-                    3'd1: a1 <= neg ? -$signed({1'b0, val}) : $signed({1'b0, val});
-                    3'd2: a2 <= neg ? -$signed({1'b0, val}) : $signed({1'b0, val});
-                    3'd3: a3 <= neg ? -$signed({1'b0, val}) : $signed({1'b0, val});
-                endcase
+                if (sv < -17'sd32768 || sv > 17'sd32767) begin
+                    // 装不进 16 位有符号寄存器。这一条不能省：例如 O,-65534，
+                    // 截到 16 位正好是 +2，看着是个完全合法的八度值。
+                    // 这个参数记 0，占位照旧，整行由 ok=0 作废。
+                    ok <= 1'b0;
+                end else begin
+                    case (rcnt)
+                        3'd0: a0 <= sv[15:0];
+                        3'd1: a1 <= sv[15:0];
+                        3'd2: a2 <= sv[15:0];
+                        3'd3: a3 <= sv[15:0];
+                    endcase
+                end
                 rcnt <= rcnt + 3'd1;
             end
         end
@@ -172,7 +191,15 @@ module bt_cmd_parse #(
                         if (has_digit) ok <= 1'b0;      // 负号只能在参数开头
                         else           neg <= 1'b1;
                     end else if (is_digit) begin
-                        val       <= (val << 3) + (val << 1) + {12'd0, c - 8'h30};
+                        if (val_next > 20'd65535) begin
+                            // 数值太大：钳到上限并且整行按语法错误上报。
+                            // 钳住而不是让它回绕，是因为回绕后的值可能正好合法
+                            // （65536 → 0，0 是音高/力度/速度的合法值）
+                            val <= 16'hFFFF;
+                            ok  <= 1'b0;
+                        end else begin
+                            val <= val_next[15:0];
+                        end
                         has_digit <= 1'b1;
                     end else begin
                         ok <= 1'b0;

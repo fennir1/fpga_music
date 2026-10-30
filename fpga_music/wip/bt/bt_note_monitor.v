@@ -75,6 +75,12 @@ module bt_note_monitor #(
     reg [6:0]  q_note [0:KEYS-1];
     reg [6:0]  q_vel  [0:KEYS-1];
 
+    // 同拍"收音 + 起音"（换音重复触发）：这个键要先发 KO 再发 K。
+    // 光看 off[sel] 不行 —— 出队要比采边沿晚一拍，那时 off 脉冲早落下去了，
+    // 所以这里把"这两件事是同一拍来的"连同旧音高一起记下来。
+    reg [11:0] p_ko1;
+    reg [6:0]  q_prev [0:KEYS-1];
+
     reg        staged;      // 一条消息已经拼好，等 ack
     reg [3:0]  cur_k;       // 这条消息属于哪个键
 
@@ -102,6 +108,10 @@ module bt_note_monitor #(
     // 拼消息时不能只看寄存器：同一个键可能这一拍既收音又重按（换音重复触发）。
     // 这时以"新按下的"为准，用 on[sel] / notes[sel] 的当拍值，别看 q_note。
     wire        sel_on   = p_on[sel] | on[sel];
+    // 同一拍既有收音又有起音：真实顺序是"先松开旧音、再按下新音"。
+    // 必须让 KO 先走 —— 反过来的话，新音的 K 会把旧音的 KO 挤掉，
+    // App 看到的是"新音刚按下就被松开"，录音里这一条成了零时值，
+    // 而实际上一个音都没松开。KO 报的是 q_note（旧音），下一条 K 才是新音。
     wire [6:0]  sel_note = on[sel] ? notes[sel*7 +: 7] : q_note[sel];
     wire [6:0]  sel_vel  = on[sel] ? vels[sel*7 +: 7]  : q_vel[sel];
 
@@ -111,6 +121,7 @@ module bt_note_monitor #(
         if (!rst_n) begin
             p_on   <= 12'd0;
             p_off  <= 12'd0;
+            p_ko1  <= 12'd0;
             staged <= 1'b0;
             cur_k  <= 4'd0;
             msg    <= M_K;
@@ -122,7 +133,10 @@ module bt_note_monitor #(
             if (ack && staged) begin
                 staged <= 1'b0;
                 if (msg == M_K) p_on[cur_k]  <= 1'b0;
-                else            p_off[cur_k] <= 1'b0;
+                else begin
+                    p_off[cur_k] <= 1'b0;
+                    p_ko1[cur_k] <= 1'b0;   // KO 发完了，下一条才是 K
+                end
             end
 
             // 采集新边沿。放在 ack 之后，这样同一拍里新按下的键不会被误清掉
@@ -135,13 +149,20 @@ module bt_note_monitor #(
                 if (off[j]) begin
                     p_off[j] <= 1'b1;
                 end
+                // 这一拍既收音又起音：记下来先发 KO，并且 KO 要报旧音高
+                // （q_note 这一拍正在被下面的赋值改成新音，所以先拷到 q_prev）
+                if (on[j] && off[j]) begin
+                    p_ko1[j]  <= 1'b1;
+                    q_prev[j] <= q_note[j];
+                end
             end
 
             // 手上没消息就拼一条
             if (!staged && found) begin
                 staged <= 1'b1;
                 cur_k  <= sel;
-                if (sel_on) begin
+                // p_ko1[sel]：这个键的收音和起音是同一拍来的，先发 KO
+                if (sel_on && !p_ko1[sel]) begin
                     msg <= M_K;
                     n0  <= {17'd0, sel_note};
                     // 协议里的 vel 是 0..31：槽接口上是 7 位，右移两位再发。
@@ -150,7 +171,8 @@ module bt_note_monitor #(
                     n2  <= ms_cnt;
                 end else begin
                     msg <= M_KO;
-                    n0  <= {17'd0, q_note[sel]};
+                    // 同拍换音时 q_note 已经被改成新音了，KO 必须报旧音
+                    n0  <= {17'd0, p_ko1[sel] ? q_prev[sel] : q_note[sel]};
                     n1  <= ms_cnt;
                     n2  <= 24'd0;
                 end

@@ -93,6 +93,7 @@ module tb_bt_song_writer;
     localparam [23:0] ERR_NOCTX = 24'd6;
 
     integer errors = 0;
+    integer k;
 
     // ---- 抓回包 ----
     reg        r_flag = 1'b0;
@@ -339,6 +340,39 @@ module tb_bt_song_writer;
 
         send_cmd(C_E, 3'd4, 0, 48, 60, 20, 1'b1);
         expect_reply(M_ERR, ERR_NOCTX, "E after abort -> ERR,6");
+
+        // ==============================================================
+        // 7. 容量边界：255 是能声明的最大值
+        //    expected / count / dl_events 都是 8 位，收下 256 会截成 0，
+        //    结果就是 SB 回 RDY、第一条 E 反而报"发多了"。
+        // ==============================================================
+        send_cmd(C_SB, 3'd2, 256, 500, 0, 0, 1'b1);
+        expect_reply(M_ERR, ERR_FULL, "SB 256 events -> ERR,5");
+        send_cmd(C_SB, 3'd2, 257, 500, 0, 0, 1'b1);
+        expect_reply(M_ERR, ERR_FULL, "SB 257 events -> ERR,5");
+
+        send_cmd(C_SB, 3'd2, 255, 500, 0, 0, 1'b1);
+        expect_reply(M_RDY, 24'd0, "SB 255 events -> RDY");
+        for (k = 0; k < 255; k = k + 1) begin
+            // 起始 tick 直接用 k，正好铺满 0..254
+            send_cmd(C_E, 3'd4, k, 48, 60, 20, 1'b1);
+            no_reply("255-event stream");
+        end
+
+        // 声明 255 条却发第 256 条，要当场拒绝
+        send_cmd(C_E, 3'd4, 255, 48, 60, 20, 1'b1);
+        expect_reply(M_ERR, ERR_FULL, "E 256th -> ERR,5");
+
+        send_cmd(C_SE, 3'd0, 0, 0, 0, 0, 1'b1);
+        expect_reply(M_DONE, 24'd255, "SE -> DONE,255");
+
+        if (dl_valid !== 1'b1 || dl_events !== 8'd255) begin
+            $display("  FAIL header: valid=%0b events=%0d, want 1/255", dl_valid, dl_events);
+            errors = errors + 1;
+        end else begin
+            $display("  ok   header after 255-event download");
+        end
+        check_word(8'd254, {16'd254, 8'd48, 7'd60, 5'd20}, "last event word");
 
         if (errors == 0) $display("=== ALL PASS ===");
         else             $display("=== %0d FAILURES ===", errors);

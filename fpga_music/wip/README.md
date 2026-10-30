@@ -19,8 +19,9 @@
 | `sources.f` | 综合文件清单（含那 5 个 lcd 文件） | 见下面"合并办法" |
 | `bt/*.v` | 蓝牙：串口收发、命令解析、曲谱下载槽、键位表、演奏回显、上行仲裁 | `wip/bt/run_tb.sh` 13/13 PASS |
 
-蓝牙那一套的接线说明和协议差异在 **`docs/bluetooth/bt_handoff.md`**，
-接口正本（App 端看的）是 `docs/bluetooth/bt_protocol.md`。两者冲突时以交接文档第 5 节为准。
+蓝牙那一套的接线说明在 **`docs/bluetooth/bt_handoff.md`**，
+接口正本（App 端看的）是 `docs/bluetooth/bt_protocol.md`——正本已经按实际 RTL 同步过，
+两份文档的第 3、4 节现在一致。
 
 `note_merge.v`、`song_control.v`、`led_guide.v`、`ws2812_chain.v` 是之前就提过、
 已经在 `src/` 里的，不在这里。
