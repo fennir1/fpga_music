@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 songs/*.song 文本谱转换成 fpga_music/src/sequencer/song_rom.v。
+"""把 songs/*.song 文本谱转换成 fpga_music/wip/sequencer/song_rom.v。
+
+注意输出目录：音序器这一套还没并入 src/，队友把 src/ 留给"确定好的代码"，
+所以生成物先落在 fpga_music/wip/。等这一套定下来、整体搬进 src/sequencer/ 之后，
+把下面的 out_path 改回 src 即可。
 
 输入格式（UTF-8，每个音一行）：
     # name: 小星星          <- 曲名，写进生成文件头
@@ -18,7 +22,9 @@
 约定：
     - 1 tick = 1/48 拍，120 BPM 时约 10.4 ms；
     - 所有曲子从 1 拍的前奏（48 tick）之后开始，给 LED 指引留反应时间；
-    - 音高必须落在 BASE_NOTE..BASE_NOTE+11（12 个触摸键内），否则报错；
+    - 音高是绝对 MIDI（0..127），不限于 12 键音域：音序器取 note%12 当槽号
+      （灯只表示音名），八度写进 next_octave/cur_octave 给 LCD 提示。落在
+      BASE_NOTE..BASE_NOTE+11 之外的音会打印警告，方便核对谱面；
     - 单声部：音与音首尾相接，前一个音结束后才开始下一个；
     - 每首最多 256 个事件。
 """
@@ -66,6 +72,7 @@ def parse_song(path):
     bpm = 120
     transpose = 0
     events = []
+    off_range = []
     tick = LEAD_IN_TICKS
     for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
@@ -99,12 +106,13 @@ def parse_song(path):
 
         if pitches.upper() != "R":
             midi = note_to_midi(pitches) + transpose
-            if not BASE_NOTE <= midi < BASE_NOTE + KEY_COUNT:
+            if not 0 <= midi <= 127:
                 raise ValueError(
-                    "%s:%d 音高 %s (%d%s) 不在 %d..%d 内，LED 指引映射不到按键"
+                    "%s:%d 音高 %s (%d%s) 超出 MIDI 0..127"
                     % (path, lineno, pitches, midi,
-                       "" if transpose == 0 else "，移调 %+d" % transpose,
-                       BASE_NOTE, BASE_NOTE + KEY_COUNT - 1))
+                       "" if transpose == 0 else "，移调 %+d" % transpose))
+            if not BASE_NOTE <= midi < BASE_NOTE + KEY_COUNT:
+                off_range.append((lineno, pitches, midi))
             vel5 = max(1, min(31, (velocity + 2) // 4))
             events.append((tick, dur_ticks, midi, vel5))
 
@@ -124,7 +132,7 @@ def parse_song(path):
     return {
         "file": path.name, "name": name, "bpm": bpm, "transpose": transpose,
         "events": events, "length_ticks": tick,
-        "frames_per_tick": frames_per_tick,
+        "frames_per_tick": frames_per_tick, "off_range": off_range,
     }
 
 
@@ -140,6 +148,8 @@ def emit(songs, out_path):
     w("// ============================================================================")
     w("// 本文件由 tools/song2rom.py 自动生成，请勿手改；改谱请改 songs/*.song。")
     w("// 事件字 36 位：[35:20] 起始 tick  [19:12] 时长 tick  [11:5] 音高  [4:0] 力度")
+    w("// 音高是绝对 MIDI（0..127）：音序器取 note%12 作 12 键槽号，")
+    w("// LED 按音名点灯，八度另走 next_octave/cur_octave 给 LCD 提示。")
     w("// 1 tick = 1/48 拍；每首曲子占 256 个字，最多 %d 首。" % SONG_SLOTS)
     w("//")
     for idx, s in enumerate(songs):
@@ -173,18 +183,25 @@ def emit(songs, out_path):
     w("// ----------------------------------------------------------------------------")
     w("module song_info (")
     w("    input  wire [3:0]  song_sel,")
-    w("    output reg  [7:0]  events,")
-    w("    output reg  [15:0] frames_per_tick,")
-    w("    output reg  [15:0] length_ticks")
+    w("    output wire [7:0]  events,")
+    w("    output wire [15:0] frames_per_tick,")
+    w("    output wire [15:0] length_ticks")
     w(");")
-    w("    always @* begin")
-    w("        case (song_sel[1:0])")
+    w("    // 用连续赋值而不是 always @*：部分仿真器在 0 时刻不触发 always @*，")
+    w("    // 会让 frames_per_tick 停在 X，走带直接卡死。连续赋值一定会求值。")
+    w("    wire [1:0] sel = song_sel[1:0];")
+    w("    assign events =")
     for idx, s in enumerate(songs):
-        w("            2'd%d: begin events = 8'd%3d; frames_per_tick = 16'd%5d; length_ticks = 16'd%5d; end"
-          % (idx, len(s["events"]), s["frames_per_tick"], s["length_ticks"]))
-    w("            default: begin events = 8'd0; frames_per_tick = 16'd500; length_ticks = 16'd0; end")
-    w("        endcase")
-    w("    end")
+        w("        (sel == 2'd%d) ? 8'd%3d :" % (idx, len(s["events"])))
+    w("        8'd0;")
+    w("    assign frames_per_tick =")
+    for idx, s in enumerate(songs):
+        w("        (sel == 2'd%d) ? 16'd%5d :" % (idx, s["frames_per_tick"]))
+    w("        16'd500;")
+    w("    assign length_ticks =")
+    for idx, s in enumerate(songs):
+        w("        (sel == 2'd%d) ? 16'd%5d :" % (idx, s["length_ticks"]))
+    w("        16'd0;")
     w("endmodule")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -198,20 +215,38 @@ def midi_name(midi):
 
 
 def print_key_table(songs):
-    """打印每个音落在第几号触摸键，方便人工核对谱面。"""
+    """打印每个音落到哪个槽（音名）和八度档位，方便人工核对谱面。"""
     for idx, s in enumerate(songs):
         print("\n[%d] %s（%s%s）"
               % (idx, s["name"], s["file"],
                  "" if s["transpose"] == 0 else "，移调 %+d" % s["transpose"]))
-        pairs = [(midi_name(ev[2]), ev[2] - BASE_NOTE) for ev in s["events"]]
-        for i in range(0, len(pairs), 8):
-            print("    " + "   ".join("%-3s→键%2d" % p for p in pairs[i:i + 8]))
+        cells = []
+        for ev in s["events"]:
+            midi = ev[2]
+            cells.append("%-3s→槽%2d/八度%+d"
+                         % (midi_name(midi), midi % 12, midi // 12 - BASE_NOTE // 12))
+        for i in range(0, len(cells), 4):
+            print("    " + "   ".join(cells[i:i + 4]))
+
+
+def print_off_range(songs):
+    """提示超出 12 键音域的（不影响生成，只是换八度）。"""
+    for idx, s in enumerate(songs):
+        if not s["off_range"]:
+            continue
+        lo = min(m[2] for m in s["off_range"])
+        hi = max(m[2] for m in s["off_range"])
+        print("\n  注意 [%d] %s：%d 个音在 %d..%d 之外，音域 %s..%s"
+              "（槽位取音名，八度交 LCD 提示）"
+              % (idx, s["name"], len(s["off_range"]),
+                 BASE_NOTE, BASE_NOTE + KEY_COUNT - 1,
+                 midi_name(lo), midi_name(hi)))
 
 
 def main():
     root = Path(__file__).resolve().parent.parent
     song_dir = root / "fpga_music" / "songs"
-    out_path = root / "fpga_music" / "src" / "sequencer" / "song_rom.v"
+    out_path = root / "fpga_music" / "wip" / "sequencer" / "song_rom.v"
 
     files = sorted(song_dir.glob("*.song"))
     if not files:
@@ -229,6 +264,8 @@ def main():
                  s["length_ticks"] * 60.0 / (s["bpm"] * TICKS_PER_BEAT),
                  s["bpm"], s["frames_per_tick"],
                  "" if s["transpose"] == 0 else "  移调 %+d" % s["transpose"]))
+
+    print_off_range(songs)
 
     if "--table" in sys.argv[1:]:
         print_key_table(songs)

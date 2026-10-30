@@ -9,7 +9,9 @@ module tb_sequencer_core;
     reg run = 1'b0;
     reg restart = 1'b0;
     reg loop_en = 1'b0;
-    reg [3:0] song_sel = 4'd0;
+    // 曲目改版后小星星排到第 1 槽（槽 0 是茉莉花），下面的期望值仍是
+    // 小星星的谱面，所以这里选 1。小星星本身没改动。
+    reg [3:0] song_sel = 4'd1;
 
     wire [11:0] seq_gate, seq_on, seq_off;
     wire [83:0] seq_notes, seq_vels;

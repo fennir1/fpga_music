@@ -20,7 +20,8 @@ module tb_sequencer_chain;
 
     sequencer_core dut_seq (
         .clk(clk), .rst_n(rst_n), .sample_ce(sample_ce),
-        .song_sel(4'd0), .run(1'b1), .restart(1'b0), .loop_en(1'b0),
+        // 曲目改版后小星星排到第 1 槽（槽 0 是茉莉花）；下面的期望值是小星星的
+        .song_sel(4'd1), .run(1'b1), .restart(1'b0), .loop_en(1'b0),
         .seq_gate(seq_gate), .seq_on(seq_on), .seq_off(seq_off),
         .seq_notes(seq_notes), .seq_vels(seq_vels),
         .tick_pos(tick_pos), .beat_pos(beat_pos), .ticks_to_next(ticks_to_next),
