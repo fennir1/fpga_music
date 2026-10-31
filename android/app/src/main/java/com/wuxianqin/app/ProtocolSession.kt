@@ -41,6 +41,7 @@ class ProtocolSession(
                         pending?.let { (command, reply) ->
                             if (message is Message.Error) reply.completeExceptionally(BoardException(message.code))
                             else if (command.accepts(message)) reply.complete(message)
+                            Unit
                         }
                     }
                 }

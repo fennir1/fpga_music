@@ -98,4 +98,24 @@ class ProtocolSessionTest {
         request.cancelAndJoin()
         assertTrue(wire.closed)
     }
+    @Test fun watchdogClosesTransportEvenWhenNativeWriteDoesNotCooperateWithCancellation() = runTest {
+        val released = CompletableDeferred<Unit>()
+        var closed = false
+        val transport = object : LineTransport {
+            override suspend fun readLine(): String? { awaitCancellation() }
+            override suspend fun writeLine(line: String) {
+                withContext(NonCancellable) { released.await() }
+            }
+            override fun close() { closed = true; released.complete(Unit) }
+        }
+        val session = ProtocolSession(transport, backgroundScope, {}, {})
+        session.start()
+        val request = async { runCatching { session.execute(Command.of("PING")) } }
+        runCurrent()
+        advanceTimeBy(1001)
+        runCurrent()
+        assertTrue(closed)
+        assertTrue(request.await().isFailure)
+    }
+
 }
