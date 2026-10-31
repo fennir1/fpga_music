@@ -97,6 +97,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     onClosed = { reason ->
                         if (token == generation) {
+                            // A reply may complete just before EOF. Fence its late continuation too.
+                            generation++
                             mutable.update { it.copy(link = Link.DISCONNECTED, busy = false,
                                 board = null, confirmed = emptyMap(), version = null, notice = reason) }
                         }
