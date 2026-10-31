@@ -126,7 +126,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     when (message) {
                         is Message.State -> {
                             mutable.update { it.copy(board=message,stateAt=SystemClock.elapsedRealtime()) }
-                            if (state.value.recording && message.running) mutable.update { it.copy(recordLabel="包含自动播放或混合演奏") }
+                            if (state.value.recording && message.running) mutable.update { it.copy(recordLabel=(if(it.demo) "模拟录音 · " else "")+"包含自动播放或混合演奏") }
                         }
                         is Message.Version -> mutable.update { it.copy(version=message.value) }
                         is Message.Keys -> mutable.update { it.copy(keys=message.pitches) }

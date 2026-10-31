@@ -59,6 +59,7 @@ class ProtocolSession(
             request(Command.of("SB", song.events.size, song.fpt))
             val result = request(Command.of("SE"), (song.events.size * 10L + timeoutMs)) {
                 song.events.forEachIndexed { index, event ->
+                    synchronized(lock) { check(!closed) { "下载连接已关闭" } }
                     val command = Command.of("E", event.start, event.duration, event.pitch, event.velocity)
                     transport.writeLine(command.encode())
                     progress(index + 1)
@@ -91,7 +92,9 @@ class ProtocolSession(
                 before()
                 onLog("→ ${command.encode().trimEnd()}")
                 transport.writeLine(command.encode())
-                reply.await()
+                val result = reply.await()
+                synchronized(lock) { check(!closed) { "设备已断开，结果未知" } }
+                result
             }
         } catch (e: BoardException) {
             throw e // Board rejected the command but the connection remains synchronized.
