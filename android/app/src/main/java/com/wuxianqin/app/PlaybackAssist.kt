@@ -7,9 +7,9 @@ data class UpcomingNote(val pitch: Int, val seconds: Double)
 object PlaybackAssist {
     /** Approximate only: STATE arrives at 500ms intervals and does not include tempo. */
     fun next(song: Song?, board: Message.State?, ageMs: Long): UpcomingNote? {
-        if(song==null || board==null || !board.running || board.song!=8 || ageMs !in 0..1500) return null
+        if(song==null || board==null || !board.running || board.song!=8 || ageMs>1500) return null
         val tickMs=song.fpt*1000.0/48000
-        val estimated=board.tick+ageMs/tickMs
+        val estimated=board.tick+ageMs.coerceAtLeast(0)/tickMs
         val event=song.events.firstOrNull { it.start>estimated } ?: return null
         return UpcomingNote(event.pitch,ceil((event.start-estimated)*tickMs/100.0)/10.0)
     }

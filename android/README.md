@@ -1,4 +1,4 @@
-# 无弦之琴 Android 0.2.0
+# 无弦之琴 Android 0.3.0
 
 Kotlin / Compose，Android 8.0（API 26）以上。真实设备使用 HC-05 Classic Bluetooth SPP。
 接口只按 docs/bluetooth/bt_protocol.md v3；不使用 BLE、不传音频。
