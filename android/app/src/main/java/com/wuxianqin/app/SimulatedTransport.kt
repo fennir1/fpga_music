@@ -47,13 +47,13 @@ class SimulatedTransport(parent: CoroutineScope) : LineTransport {
                 if (args[0] == 8 && !valid) { emit("ERR,3"); return }
                 stopPlayback()
                 song = args[0]; running = true
-                val chosen = if(song == 8) Song("下载槽", (60000/fpt).coerceIn(30,240),events.toList()) else MusicLibrary.songs[song % 3]
+                val chosen = if(song == 8) Song("下载槽", (60000/fpt).coerceIn(30,240),events.toList(),fpt) else MusicLibrary.songs[song % 3]
                 playback = scope.launch {
                     val timeline = chosen.events.flatMap { listOf(Triple(it.start,true,it),Triple(it.start+it.duration,false,it)) }.sortedBy { it.first }
                     var last = 0
                     for ((at,on,event) in timeline) {
-                        delay(((at-last)*60000L/(chosen.bpm*48)).coerceAtLeast(1))
-                        ms = (ms + (at-last)*60000/(chosen.bpm*48)) % 16777216
+                        delay(((at-last)*chosen.fpt*1000L/48000).coerceAtLeast(1))
+                        ms = ((ms + (at-last)*chosen.fpt*1000L/48000) % 16777216).toInt()
                         tick = at; last = at
                         emit(if(on) "K,${event.pitch},${event.velocity},$ms" else "KO,${event.pitch},$ms")
                     }

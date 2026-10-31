@@ -22,6 +22,7 @@ internal fun SongPage(state: AppState, vm: AppViewModel) {
     var shift by rememberSaveable { mutableIntStateOf(0) }
     val enabled=state.link==Link.READY && !state.busy && !state.recording
     PlaybackAssistPanel(state,vm)
+    EditorPanel(state,vm)
     Panel("曲谱库") {
         MusicLibrary.songs.forEachIndexed { i,song ->
             FilterChip(selected=index==i,onClick={index=i},label={Text(song.name)})
@@ -99,10 +100,11 @@ internal fun RecordingPage(state: AppState, vm: AppViewModel) {
     }
     val ready=state.link==Link.READY && !state.busy
     PlaybackAssistPanel(state,vm)
+    TakeLibraryPanel(state,vm)
     Panel("演奏录音 · 音符记录") {
         Text(if(state.recording) "正在录制 · ${state.recordCount} 个音符" else "已保存 ${state.recorded.size} 个音符")
         Text(state.recordLabel)
-        Text("不记录声音。自动播放与手弹可能混合；STATE 只能提供来源提示。新录制会替换上次记录。",style=MaterialTheme.typography.bodySmall)
+        Text("不记录声音。自动播放与手弹可能混合；STATE 只能提供来源提示。停止后会另存为一份录音（最多 50 份）。",style=MaterialTheme.typography.bodySmall)
         if(state.recording) Button(onClick=vm::stopRecording) { Text("停止并保存") }
         else Button(enabled=ready,onClick=vm::startRecording) { Text("开始新录制") }
         if(state.demo) {
@@ -146,5 +148,34 @@ internal fun PlaybackAssistPanel(state: AppState, vm: AppViewModel) {
         if(state.repeating) Button(onClick={vm.stopRepeat();vm.send("X")},enabled=!state.busy) { Text("停止重复播放") }
         else OutlinedButton(onClick=vm::startRepeat,enabled=ready && state.downloadedSong!=null) { Text("重复播放下载槽") }
         Text("手机收到曲终状态后重新播放，会有间隔；不支持无缝循环或叠录。请保持 App 前台。",style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+internal fun TakeLibraryPanel(state:AppState,vm:AppViewModel) {
+    val selected=state.takes.find { it.id==state.selectedTake }
+    var name by remember(selected) { mutableStateOf(selected?.name ?: "") }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    deleting?.let { id ->
+        AlertDialog(onDismissRequest={deleting=null},title={Text("删除这份录音？")},
+            text={Text("删除后无法撤销。需要保留时请先选中并导出。")},
+            confirmButton={TextButton(onClick={vm.deleteTake(id);deleting=null}) { Text("删除") }},
+            dismissButton={TextButton(onClick={deleting=null}) { Text("取消") }})
+    }
+    Panel("我的录音 · ${state.takes.size}/50") {
+        Text("停止录制后自动另存；选中后使用下方导出、回传按钮。卸载应用会清空录音库。",style=MaterialTheme.typography.bodySmall)
+        if(state.takes.isEmpty()) Text("还没有保存的录音")
+        state.takes.forEach { take ->
+            OutlinedButton(enabled=!state.recording,onClick={vm.selectTake(take.id)},modifier=Modifier.fillMaxWidth()) {
+                Column { Text("${if(take.id==state.selectedTake) "● " else ""}${take.name} · ${take.notes.size} 音符");Text(take.label,style=MaterialTheme.typography.bodySmall) }
+            }
+        }
+        if(selected!=null) {
+            OutlinedTextField(value=name,onValueChange={name=it},label={Text("选中录音名称")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                Button(enabled=!state.recording,onClick={vm.renameTake(selected.id,name)}) { Text("重命名") }
+                TextButton(enabled=!state.recording,onClick={deleting=selected.id}) { Text("删除所选") }
+            }
+        }
     }
 }

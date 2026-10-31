@@ -3,10 +3,11 @@ package com.wuxianqin.app
 import kotlin.math.roundToInt
 
 data class NoteEvent(val start: Int, val duration: Int, val pitch: Int, val velocity: Int = 20)
-data class Song(val name: String, val bpm: Int, val events: List<NoteEvent>) {
-    val fpt: Int get() = 60000 / bpm
+data class Song(val name: String, val bpm: Int, val events: List<NoteEvent>, val fptOverride: Int? = null) {
+    val fpt: Int get() = fptOverride ?: (60000 / bpm)
     fun validate(): Song {
         require(bpm in 30..240) { "速度应为 30–240 BPM" }
+        require(fpt in 1..32767) { "fpt 应在 1–32767" }
         require(events.size in 1..255) { "曲谱需含 1–255 个音符事件" }
         events.forEach { Command.of("E", it.start, it.duration, it.pitch, it.velocity) }
         require(events.zipWithNext().all { (a,b) -> a.start <= b.start }) { "事件需按起始时间排序" }

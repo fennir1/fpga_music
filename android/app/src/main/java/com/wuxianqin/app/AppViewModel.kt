@@ -34,6 +34,9 @@ data class AppState(
     val recording: Boolean = false,
     val recordCount: Int = 0,
     val recorded: List<RecordedNote> = emptyList(),
+    val takes: List<SavedTake> = emptyList(),
+    val selectedTake: String? = null,
+    val draft: Song = MusicLibrary.songs[0],
     val recordLabel: String = "",
     val logs: List<String> = emptyList()
 )
@@ -52,17 +55,62 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var recorder: NoteRecorder? = null
     private var lastNoteAt = 0L
     private val preferences = application.getSharedPreferences("takes", 0)
-    private fun saveTake() {
-        val json = org.json.JSONArray()
-        state.value.recorded.forEach { json.put(org.json.JSONArray(listOf(it.pitch,it.velocity,it.startMs,it.durationMs))) }
-        preferences.edit().putString("notes",json.toString()).putString("label",state.value.recordLabel).apply()
+    private var archiveHealthy=true
+    private fun persistTakes(takes:List<SavedTake>, selected:String?) {
+        check(archiveHealthy) { "录音库无法读取，请先保留原数据" }
+        preferences.edit().putString("archive",TakeArchive.encode(takes)).putString("selected",selected).apply()
+        mutable.update { it.copy(takes=takes,selectedTake=selected) }
     }
     private fun loadTake() {
         runCatching {
-            val json = org.json.JSONArray(preferences.getString("notes","[]"))
-            val notes = (0 until json.length()).map { i -> val a=json.getJSONArray(i); RecordedNote(a.getInt(0),a.getInt(1),a.getLong(2),a.getLong(3)) }
-            mutable.update { it.copy(recorded=notes,recordCount=notes.size,recordLabel=preferences.getString("label","") ?: "") }
-        }
+            val archive=preferences.getString("archive",null)
+            val takes=if(archive!=null) TakeArchive.decode(archive) else {
+                val json=org.json.JSONArray(preferences.getString("notes","[]"))
+                val notes=(0 until json.length()).map { i -> val a=json.getJSONArray(i); RecordedNote(a.getInt(0),a.getInt(1),a.getLong(2),a.getLong(3)) }
+                if(notes.isEmpty()) emptyList() else listOf(SavedTake(java.util.UUID.randomUUID().toString(),"旧版录音",
+                    preferences.getString("label","") ?: "",System.currentTimeMillis(),notes))
+            }
+            val selected=preferences.getString("selected",null)?.let { id->takes.find { it.id==id } } ?: takes.firstOrNull()
+            persistTakes(takes,selected?.id)
+            selected?.let { take -> mutable.update { it.copy(recorded=take.notes,recordCount=take.notes.size,recordLabel=take.label) } }
+        }.onFailure { archiveHealthy=false;notice("录音库读取失败，原数据已保留：${it.message}") }
+        runCatching {
+            val text=preferences.getString("draft",null) ?: return@runCatching
+            val draft=SongTextCodec.parse(text,preferences.getString("draftName","我的曲谱") ?: "我的曲谱")
+            mutable.update { it.copy(draft=draft) }
+        }.onFailure { notice("草稿读取失败，原文件未改动：${it.message}") }
+    }
+    fun setDraft(song:Song) {
+        runCatching {
+            song.validate();require(song.name.trim().length in 1..60) { "曲谱名称需为 1–60 个字符" }
+            val valid=song.copy(name=song.name.trim())
+            preferences.edit().putString("draft",valid.text()).putString("draftName",valid.name).apply()
+            mutable.update { it.copy(draft=valid) }
+            notice("曲谱草稿已保存到手机")
+        }.onFailure { notice(it.message ?: "草稿无效") }
+    }
+    fun importSong(text:String) {
+        runCatching { SongTextCodec.parse(text) }.onSuccess(::setDraft).onFailure { notice("导入失败：${it.message}") }
+    }
+    fun selectTake(id:String) {
+        if(state.value.recording) { notice("请先停止录音");return }
+        val take=state.value.takes.find { it.id==id } ?: return
+        persistTakes(state.value.takes,id)
+        mutable.update { it.copy(recorded=take.notes,recordCount=take.notes.size,recordLabel=take.label) }
+        notice("已选择：${take.name}")
+    }
+    fun renameTake(id:String,name:String) {
+        runCatching { persistTakes(TakeArchive.rename(state.value.takes,id,name),state.value.selectedTake) }
+            .onSuccess { notice("录音已重命名") }.onFailure { notice(it.message ?: "重命名失败") }
+    }
+    fun deleteTake(id:String) {
+        if(state.value.recording) { notice("请先停止录音");return }
+        val takes=state.value.takes.filterNot { it.id==id }
+        val selected=if(state.value.selectedTake==id) takes.firstOrNull()?.id else state.value.selectedTake
+        persistTakes(takes,selected)
+        val take=takes.find { it.id==selected }
+        mutable.update { it.copy(recorded=take?.notes ?: emptyList(),recordCount=take?.notes?.size ?: 0,recordLabel=take?.label ?: "") }
+        notice("录音已删除")
     }
 
     init {
@@ -271,18 +319,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRecording() {
         if(state.value.link!=Link.READY || state.value.busy) { notice("请先连接设备或模拟设备"); return }
+        if(!archiveHealthy) { notice("录音库异常，暂不覆盖原数据");return }
+        if(state.value.takes.size>=TakeArchive.MAX_TAKES) { notice("录音库已满 50 份，请先导出或删除旧录音");return }
         stopRepeat()
         recorder=NoteRecorder(); lastNoteAt=SystemClock.elapsedRealtime()
-        mutable.update { it.copy(recording=true,recordCount=0,recorded=emptyList(),recordLabel=
+        mutable.update { it.copy(recording=true,recordCount=0,recorded=emptyList(),selectedTake=null,recordLabel=
             if(it.demo) "模拟录音" else if(it.board?.running==true) "包含自动播放或混合演奏" else "演奏记录（来源无法严格区分）",notice="录制中…") }
-        saveTake()
     }
     fun stopRecording() {
         val current=recorder ?: return
         current.stop(SystemClock.elapsedRealtime()-lastNoteAt)
         mutable.update { it.copy(recording=false,recorded=current.notes.sortedBy { n->n.startMs },recordCount=current.notes.size,
             notice="已保存 ${current.notes.size} 个音符" + if(current.repairs>0) "；${current.repairs} 处缺失释音已估算补齐" else "") }
-        recorder=null; saveTake()
+        recorder=null
+        if(current.notes.isNotEmpty()) {
+            val take=SavedTake(java.util.UUID.randomUUID().toString(),"录音 ${state.value.takes.size+1}",state.value.recordLabel,
+                System.currentTimeMillis(),state.value.recorded)
+            persistTakes(listOf(take)+state.value.takes,take.id)
+        }
     }
     fun recordedSong(bpm: Int): Song = NoteRecorder.toSong(state.value.recorded,bpm)
 
