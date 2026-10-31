@@ -10,8 +10,10 @@
 
 ## 验证状态
 
-- 已编写协议与会话单元测试，CI 执行 assembleDebug、testDebugUnitTest、lintDebug。
-- 构建运行结果以 GitHub Actions 对应提交为准；代码提交不等于验证通过。
+- 2026-10-31：代码提交 `c69a3d7b7687d193d3ec69ea1b738c809e6cb6d1` 的 CI 全部成功：assembleDebug、testDebugUnitTest、lintDebug。
+- 协议与会话共 11 个单元测试通过；Android 8.0 导航栏兼容问题已修复。Lint 仍有非阻断警告（固定的 SDK/依赖版本、应用图标及数据迁移规则），不代表实机验证完成。
+- [成功构建与测试报告](https://github.com/fennir1/fpga_music/actions/runs/41184048246)
+- [下载 debug APK 压缩包](https://github.com/fennir1/fpga_music/actions/runs/41184048246/artifacts/13036486759)：解压后安装 app-debug.apk。
 - 尚未实测：APK 安装、手机运行时权限、HC-05/PC SPP 模拟器、板上控制与声音。
 - 基线无 tools/bt_sim.py 或 protocol_vectors.json，后续加入后需再对齐联调。
 
