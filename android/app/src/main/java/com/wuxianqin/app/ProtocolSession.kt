@@ -51,7 +51,31 @@ class ProtocolSession(
         }
     }
 
-    suspend fun execute(command: Command): Message = commands.withLock {
+    suspend fun execute(command: Command): Message = commands.withLock { request(command) }
+
+    suspend fun download(song: Song, progress: (Int) -> Unit = {}): Int = commands.withLock {
+        song.validate()
+        try {
+            request(Command.of("SB", song.events.size, song.fpt))
+            val result = request(Command.of("SE"), (song.events.size * 10L + timeoutMs)) {
+                song.events.forEachIndexed { index, event ->
+                    val command = Command.of("E", event.start, event.duration, event.pitch, event.velocity)
+                    transport.writeLine(command.encode())
+                    progress(index + 1)
+                    delay(4) // E has no ACK. Pace the board; the pending SE collector catches ERR.
+                    synchronized(lock) { pending?.second }?.let { if (it.isCompleted) it.await() }
+                }
+            } as Message.Done
+            check(result.count == song.events.size) { "下载确认条数不匹配" }
+            result.count
+        } catch (e: Exception) {
+            // No transaction IDs: after a streaming error, later replies cannot be attributed safely.
+            close("下载未完成，请重连后整首重传：${e.message}")
+            throw e
+        }
+    }
+
+    private suspend fun request(command: Command, limitMs: Long = timeoutMs, before: suspend () -> Unit = {}): Message {
         val reply = CompletableDeferred<Message>()
         synchronized(lock) {
             check(!closed) { "连接已断开，请重新连接" }
@@ -59,11 +83,12 @@ class ProtocolSession(
         }
         // Independent watchdog closes native socket I/O even while write() is blocked.
         val deadline = scope.launch {
-            delay(timeoutMs)
+            delay(limitMs)
             close("命令超时，结果未知；请重连后重试")
         }
-        try {
-            withTimeout(timeoutMs) {
+        return try {
+            withTimeout(limitMs) {
+                before()
                 onLog("→ ${command.encode().trimEnd()}")
                 transport.writeLine(command.encode())
                 reply.await()

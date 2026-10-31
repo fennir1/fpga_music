@@ -6,10 +6,23 @@ data class Command private constructor(val name: String, val args: List<Int>) {
     fun accepts(message: Message): Boolean = when (name) {
         "PING" -> message == Message.Pong
         "VER" -> message is Message.Version
+        "KEY?" -> message is Message.Keys
+        "SB" -> message == Message.Ready
+        "SE" -> message is Message.Done
         else -> message == Message.Ok
     }
     companion object {
         fun of(name: String, vararg args: Int): Command {
+            if (name in setOf("KEY", "KEY?", "SB", "E", "SE", "SA")) {
+                val valid = when (name) {
+                    "KEY" -> args.size == 2 && args[0] in 0..11 && args[1] in 0..127
+                    "SB" -> args.size == 2 && args[0] in 1..255 && args[1] in 1..32767
+                    "E" -> args.size == 4 && args[0] in 1..32767 && args[1] in 1..255 && args[2] in 0..127 && args[3] in 1..31
+                    else -> args.isEmpty()
+                }
+                require(valid) { "命令参数越界或数量错误：$name" }
+                return Command(name, args.toList()).also { require(it.encode().length <= 64) }
+            }
             val range = when (name) {
                 "T" -> setOf(0, 1, 2, 3, 4, 5, 7)
                 "V" -> (0..127).toSet()

@@ -55,11 +55,11 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
         if (granted) vm.refreshDevices() else vm.notice("未获得附近设备权限，可再次授权或到应用设置开启")
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle,state.demo) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permitted = hasPermission()
-                if (permitted) vm.refreshDevices() else vm.disconnect("请授予附近设备权限")
+                if (!state.demo) { if (permitted) vm.refreshDevices() else vm.disconnect("请授予附近设备权限") }
             }
         }
         lifecycle.addObserver(observer)
@@ -73,9 +73,9 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
     Scaffold(
         bottomBar = {
             NavigationBar {
-                listOf("连接", "遥控").forEachIndexed { index, title ->
+                listOf("连接", "遥控", "曲谱", "键位", "录音").forEachIndexed { index, title ->
                     NavigationBarItem(selected = page == index, onClick = { page = index },
-                        icon = { Text(if (index == 0) "◉" else "♫") }, label = { Text(title) })
+                        icon = { Text(listOf("◉","♫","≡","♯","●")[index]) }, label = { Text(title) })
                 }
             }
         }
@@ -90,13 +90,18 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
                     Link.DISCONNECTED -> "未连接"
                     Link.CONNECTING -> "连接中…"
                     Link.CHECKING -> "正在确认设备…"
-                    Link.READY -> "已连接 · ${state.device?.name}"
+                    Link.READY -> if(state.demo) "模拟设备 · 不连接硬件" else "已连接 · ${state.device?.name}"
                 }, style = MaterialTheme.typography.titleMedium)
                 Text(state.notice, style = MaterialTheme.typography.bodyMedium)
                 if (state.link == Link.CONNECTING || state.link == Link.CHECKING || state.busy)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+            if(state.demo) Text("模拟模式 · 无真实蓝牙通信 · 无声音", color=MaterialTheme.colorScheme.error)
             if (page == 0) {
+                Panel("无板体验") {
+                    Text("检查下载、键位和录音流程。模拟结果不代表 FPGA 已通过测试，也不会播放音频。")
+                    OutlinedButton(onClick=vm::connectDemo,enabled=state.link==Link.DISCONNECTED) { Text("连接模拟设备") }
+                }
                 Panel("连接你的琴") {
                     Text("先在手机系统设置中配对 HC-05，然后在这里选择设备。")
                     OutlinedButton(onClick = { openSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }) { Text("打开蓝牙设置") }
@@ -134,8 +139,17 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
                 if (showLog) Panel("最近通信") {
                     Text(state.logs.takeLast(25).joinToString("\n").ifEmpty { "暂无记录" }, style = MaterialTheme.typography.bodySmall)
                 }
-            } else {
-                RemotePage(state, vm::send)
+            } else when(page) {
+                1 -> {
+                    RemotePage(state, vm::send)
+                    Panel("快捷场景 · 音色 1") {
+                        Button(enabled=state.link==Link.READY && !state.busy,onClick={vm.scene(80,0)}) { Text("清爽：音量 80 · 干声") }
+                        Button(enabled=state.link==Link.READY && !state.busy,onClick={vm.scene(96,2)}) { Text("空间：音量 96 · 混响") }
+                    }
+                }
+                2 -> SongPage(state,vm)
+                3 -> KeyPage(state,vm)
+                4 -> RecordingPage(state,vm)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -182,7 +196,7 @@ private fun RemotePage(state: AppState, send: (String, Int?) -> Unit) {
 }
 
 @Composable
-private fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
