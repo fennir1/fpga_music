@@ -28,7 +28,7 @@ internal fun EditorPanel(state:AppState,vm:AppViewModel) {
     var replace by remember { mutableStateOf<Song?>(null) }
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val importLauncher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) scope.launch {
             runCatching { withContext(Dispatchers.IO) {
                 val stream=context.contentResolver.openInputStream(uri) ?: error("无法打开文件")
@@ -52,7 +52,7 @@ internal fun EditorPanel(state:AppState,vm:AppViewModel) {
     }
     Panel("我的曲谱 · 导入与编辑") {
         Text("纯音符事件编辑。1 tick = 1/48 拍；修改立即保存有效草稿，不会自动发送。")
-        OutlinedButton(onClick={import.launch(arrayOf("text/*","application/octet-stream"))}) { Text("导入 SB/E/SE 文本") }
+        OutlinedButton(onClick={importLauncher.launch(arrayOf("text/*","application/octet-stream"))}) { Text("导入 SB/E/SE 文本") }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={replace=Song("空白起步",100,listOf(NoteEvent(48,48,60)))}) { Text("新建旋律") }
             OutlinedButton(onClick={replace=MusicLibrary.songs[0]}) { Text("载入小星星") }
