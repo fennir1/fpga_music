@@ -14,9 +14,11 @@
 
 ## 验证
 
-第一版代码 c69a3d7 的编译、11 个测试和 Lint 已通过。0.2.0 新增曲谱/录音模型和模拟传输测试，
-覆盖 v3 下载、边界校验、回绕、重触发、长音拆分、流式 ERR 和 DONE 数量不匹配。
-本次结果以 app/android 分支对应 GitHub Actions 为准，不把代码提交或模拟设备测试当作硬件验收。
+0.2.0 代码提交 `2080c6f05481813534262089ca8500b79d5abb1d` 的编译、19 个单元测试和 Lint 已通过。
+测试覆盖 v3 下载、边界校验、回绕、重触发、长音拆分、流式 ERR、DONE 数量不匹配以及模拟设备流程。
+[成功 CI](https://github.com/fennir1/fpga_music/actions/runs/41217295714)
+[APK 压缩包](https://github.com/fennir1/fpga_music/actions/runs/41217295714/artifacts/13048287908)
+模拟设备和单元测试不代替硬件验收。
 
 尚待手机/实机验证：界面操作、文件导出、权限弹窗、HC-05 连接、板上音色与播放/LED、录音实际时序。
 当前没有接入 PC bt_sim.py 或共享 protocol_vectors.json；无长期后台保活服务。
