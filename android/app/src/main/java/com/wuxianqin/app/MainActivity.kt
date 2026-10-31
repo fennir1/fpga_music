@@ -141,7 +141,7 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
                 }
             } else when(page) {
                 1 -> {
-                    RemotePage(state, vm::send)
+                    RemotePage(state, vm)
                     Panel("快捷场景 · 音色 1") {
                         Button(enabled=state.link==Link.READY && !state.busy,onClick={vm.scene(80,0)}) { Text("清爽：音量 80 · 干声") }
                         Button(enabled=state.link==Link.READY && !state.busy,onClick={vm.scene(96,2)}) { Text("空间：音量 96 · 混响") }
@@ -157,7 +157,8 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
 }
 
 @Composable
-private fun RemotePage(state: AppState, send: (String, Int?) -> Unit) {
+private fun RemotePage(state: AppState, vm: AppViewModel) {
+    val send: (String,Int?) -> Unit = vm::send
     val enabled = state.link == Link.READY && !state.busy
     Panel("播放 · 板子实时回报") {
         val board = state.board
@@ -176,7 +177,13 @@ private fun RemotePage(state: AppState, send: (String, Int?) -> Unit) {
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Panel("音色") {
         ChoiceRow("选择音色", (0..5).map { it to "音色 ${it + 1}" }, state.confirmed["T"], enabled) { send("T", it) }
-        Text("吉他音色等待固件接入后开放。", style = MaterialTheme.typography.bodySmall)
+        Text("吉他音色 7：未接通发声通路时会静音。收到 OK 也不能证明接线完成。", style=MaterialTheme.typography.bodySmall)
+        Row {
+            Checkbox(checked=state.guitarReady,onCheckedChange=vm::setGuitarReady,enabled=enabled)
+            Text(if(state.demo) "模拟体验吉他入口（无声音）" else "我已确认本次固件接通吉他发声通路")
+        }
+        FilterChip(selected=state.confirmed["T"]==7,enabled=enabled && state.guitarReady,
+            onClick={send("T",7)},label={Text("吉他 · 物理建模")})
     }
     Panel("音量与音域") {
         val confirmed = state.confirmed["V"]

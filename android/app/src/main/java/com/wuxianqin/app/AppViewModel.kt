@@ -25,6 +25,9 @@ data class AppState(
     val busy: Boolean = false,
     val confirmed: Map<String, Int> = emptyMap(),
     val demo: Boolean = false,
+    val guitarReady: Boolean = false,
+    val downloadedSong: Song? = null,
+    val repeating: Boolean = false,
     val keys: List<Int>? = null,
     val progress: Int = 0,
     val total: Int = 0,
@@ -44,6 +47,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var session: ProtocolSession? = null
     private var connecting: Job? = null
     private var generation = 0
+    private val repeat = RepeatPlayback()
+    private var repeatPending = false
     private var recorder: NoteRecorder? = null
     private var lastNoteAt = 0L
     private val preferences = application.getSharedPreferences("takes", 0)
@@ -63,7 +68,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         loadTake()
         viewModelScope.launch {
-            while (isActive) { delay(1000); mutable.update { it.copy(clock = SystemClock.elapsedRealtime()) } }
+            while (isActive) {
+                delay(250)
+                mutable.update { it.copy(clock=SystemClock.elapsedRealtime()) }
+                if(state.value.repeating && state.value.stateAt>0 && state.value.clock-state.value.stateAt>2000) {
+                    stopRepeat(); notice("播放状态超过 2 秒未更新，已取消重复播放")
+                }
+                restartIfNeeded()
+            }
         }
     }
 
@@ -126,6 +138,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     when (message) {
                         is Message.State -> {
                             mutable.update { it.copy(board=message,stateAt=SystemClock.elapsedRealtime()) }
+                            if (repeat.observe(message)) repeatPending=true
+                            if (state.value.repeating && !repeat.enabled) {
+                                mutable.update { it.copy(repeating=false) }
+                                notice("检测到停止或换曲，重复播放已取消")
+                            }
+                            restartIfNeeded()
                             if (state.value.recording && message.running) mutable.update { it.copy(recordLabel=(if(it.demo) "模拟录音 · " else "")+"包含自动播放或混合演奏") }
                         }
                         is Message.Version -> mutable.update { it.copy(version=message.value) }
@@ -142,9 +160,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             },
             onClosed = { reason -> if(token==generation) {
                 if (state.value.recording) stopRecording()
+                stopRepeat()
                 generation++
                 mutable.update { it.copy(link=Link.DISCONNECTED,busy=false,board=null,keys=null,
-                    confirmed=emptyMap(),version=null,notice=reason) }
+                    confirmed=emptyMap(),version=null,guitarReady=false,downloadedSong=null,notice=reason) }
             } },
             onLog = { line -> if(token==generation) mutable.update { it.copy(logs=(it.logs+line).takeLast(80)) } }
         )
@@ -162,6 +181,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { protocol.execute(Command.of("PING")); protocol.execute(Command.of("VER")); protocol.execute(Command.of("KEY?")) }
                 .onSuccess { if(token==generation) mutable.update { it.copy(link=Link.READY,notice="模拟设备已就绪；结果不代表实机验收") } }
                 .onFailure { if(token==generation) disconnect("模拟设备错误：${it.message}") }
+        }
+    }
+
+    fun setGuitarReady(value: Boolean) {
+        mutable.update { it.copy(guitarReady=value) }
+    }
+    fun stopRepeat() {
+        repeat.disable(); repeatPending=false
+        mutable.update { it.copy(repeating=false) }
+    }
+    fun startRepeat() {
+        val song=state.value.downloadedSong
+        if(song==null) { notice("请先在本次连接中下载一首曲谱"); return }
+        if(state.value.recording) { notice("请先停止录音；此功能不支持叠录"); return }
+        operation { protocol ->
+            stopRepeat()
+            protocol.execute(Command.of("X"))
+            repeat.enable(song)
+            mutable.update { it.copy(repeating=true) }
+            try { protocol.execute(Command.of("S",8)); repeat.restarted(); notice("重复播放已启动；手机需保持前台，曲间会有间隔") }
+            catch(e:Exception) { stopRepeat(); throw e }
+        }
+    }
+    private fun restartIfNeeded() {
+        if(!repeatPending || !repeat.enabled || state.value.busy || state.value.link!=Link.READY) return
+        repeatPending=false
+        operation { protocol ->
+            try { protocol.execute(Command.of("S",8)); repeat.restarted() }
+            catch(e:Exception) { stopRepeat(); throw e }
         }
     }
 
@@ -183,10 +231,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if(state.value.recording) { notice("请先停止录音"); return }
         runCatching { song.validate() }.onFailure { notice(it.message ?: "曲谱无效"); return }
         operation { protocol ->
+            stopRepeat()
+            mutable.update { it.copy(downloadedSong=null) }
             // Stop playback before replacing the single download buffer.
             protocol.execute(Command.of("X"))
             mutable.update { it.copy(progress=0,total=song.events.size,notice="正在下载 ${song.name}…") }
             val count=protocol.download(song) { n -> mutable.update { it.copy(progress=n) } }
+            mutable.update { it.copy(downloadedSong=song) }
             notice("下载完成：$count 个事件。点击播放下载槽试听")
         }
     }
@@ -220,6 +271,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRecording() {
         if(state.value.link!=Link.READY || state.value.busy) { notice("请先连接设备或模拟设备"); return }
+        stopRepeat()
         recorder=NoteRecorder(); lastNoteAt=SystemClock.elapsedRealtime()
         mutable.update { it.copy(recording=true,recordCount=0,recorded=emptyList(),recordLabel=
             if(it.demo) "模拟录音" else if(it.board?.running==true) "包含自动播放或混合演奏" else "演奏记录（来源无法严格区分）",notice="录制中…") }
@@ -238,6 +290,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (state.value.link != Link.READY || state.value.busy) return
         val command = try { if (value == null) Command.of(name) else Command.of(name, value) }
         catch (e: IllegalArgumentException) { notice(e.message ?: "参数错误"); return }
+        if(name=="T" && value==7 && !state.value.guitarReady) { notice("请先确认固件已接通吉他音色"); return }
+        if(name=="X" || name=="S") stopRepeat()
         val current = session ?: return
         val token = generation
         mutable.update { it.copy(busy = true, notice = "正在发送…") }
@@ -262,6 +316,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnect(reason: String = "已断开；设备当前播放不会自动停止") {
         if(state.value.recording) stopRecording()
+        stopRepeat()
         generation++ // Fence callbacks and in-flight commands from the previous connection.
         session?.close()
         session = null
@@ -269,7 +324,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         transport = null
         connecting?.cancel()
         connecting = null
-        mutable.update { it.copy(link = Link.DISCONNECTED, busy = false, version = null, demo=false, keys=null,
+        mutable.update { it.copy(link = Link.DISCONNECTED, busy = false, version = null, demo=false, keys=null, guitarReady=false, downloadedSong=null,
             board = null, stateAt = 0, confirmed = emptyMap(), notice = reason) }
     }
 

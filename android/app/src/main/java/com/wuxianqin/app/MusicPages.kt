@@ -21,6 +21,7 @@ internal fun SongPage(state: AppState, vm: AppViewModel) {
     var bpm by rememberSaveable { mutableStateOf("100") }
     var shift by rememberSaveable { mutableIntStateOf(0) }
     val enabled=state.link==Link.READY && !state.busy && !state.recording
+    PlaybackAssistPanel(state,vm)
     Panel("曲谱库") {
         MusicLibrary.songs.forEachIndexed { i,song ->
             FilterChip(selected=index==i,onClick={index=i},label={Text(song.name)})
@@ -97,6 +98,7 @@ internal fun RecordingPage(state: AppState, vm: AppViewModel) {
         }
     }
     val ready=state.link==Link.READY && !state.busy
+    PlaybackAssistPanel(state,vm)
     Panel("演奏录音 · 音符记录") {
         Text(if(state.recording) "正在录制 · ${state.recordCount} 个音符" else "已保存 ${state.recorded.size} 个音符")
         Text(state.recordLabel)
@@ -130,4 +132,19 @@ internal fun RecordingPage(state: AppState, vm: AppViewModel) {
 private fun NumberField(label:String,value:String,change:(String)->Unit) {
     OutlinedTextField(value=value,onValueChange=change,label={Text(label)},singleLine=true,
         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
+}
+
+@Composable
+internal fun PlaybackAssistPanel(state: AppState, vm: AppViewModel) {
+    val next=PlaybackAssist.next(state.downloadedSong,state.board,state.clock-state.stateAt)
+    val ready=state.link==Link.READY && !state.busy && !state.recording
+    Panel("下载曲谱 · 播放辅助") {
+        Text("本次下载：${state.downloadedSong?.name ?: "未知，请先下载"}")
+        Text(if(next==null) "暂无下一音提示（需播放本次下载曲谱且收到新鲜状态）"
+            else "下一音 MIDI ${next.pitch} · 约 ${next.seconds} 秒后")
+        Text("根据手机保存的谱和 STATE 估算，不是板子预取数据；内置曲目不提供此提示。",style=MaterialTheme.typography.bodySmall)
+        if(state.repeating) Button(onClick={vm.stopRepeat();vm.send("X")},enabled=!state.busy) { Text("停止重复播放") }
+        else OutlinedButton(onClick=vm::startRepeat,enabled=ready && state.downloadedSong!=null) { Text("重复播放下载槽") }
+        Text("手机收到曲终状态后重新播放，会有间隔；不支持无缝循环或叠录。请保持 App 前台。",style=MaterialTheme.typography.bodySmall)
+    }
 }
