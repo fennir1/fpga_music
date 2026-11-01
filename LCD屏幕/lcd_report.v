@@ -3,7 +3,7 @@ module lcd_report #(parameter integer CLK_HZ=50000000)(
     input wire clk,rst_n,locked,frames_alive,input wire [15:0] frames,
     output wire tx);
     // ROM below uses explicit prefix/suffix indexing; no run-time division.
-    localparam [8*22-1:0] PREFIX="LCD01 240x320 SPI6250 ";
+    localparam [8*22-1:0] PREFIX="LCD04 UI_DEMO SPI6250 ";
     reg [31:0] timer;
     reg sending,waiting;
     reg [5:0] index;

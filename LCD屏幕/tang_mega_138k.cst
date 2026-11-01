@@ -1,4 +1,4 @@
-// LCD01 WH 2.0 inch SPI module, Tang Mega 138K B / 31002
+// LCD02 WH 2.0 inch SPI module, Tang Mega 138K B / 31002
 IO_LOC "lcd_sclk" C15; // J13.3 SDRAM0_D2
 IO_PORT "lcd_sclk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=4 BANK_VCCIO=3.3;
 IO_LOC "lcd_mosi" C14; // J13.4 SDRAM0_D3
