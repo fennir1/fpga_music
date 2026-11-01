@@ -98,6 +98,7 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
             }
             if(state.demo) Text("模拟模式 · 无真实蓝牙通信 · 无声音", color=MaterialTheme.colorScheme.error)
             if (page == 0) {
+                DiagnosticPanel(state,vm)
                 Panel("无板体验") {
                     Text("检查下载、键位和录音流程。模拟结果不代表 FPGA 已通过测试，也不会播放音频。")
                     OutlinedButton(onClick=vm::connectDemo,enabled=state.link==Link.DISCONNECTED) { Text("连接模拟设备") }
@@ -142,6 +143,7 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
             } else when(page) {
                 1 -> {
                     RemotePage(state, vm)
+                    ScenePage(state, vm)
                     Panel("快捷场景 · 音色 1") {
                         Button(enabled=state.link==Link.READY && !state.busy,onClick={vm.scene(80,0)}) { Text("清爽：音量 80 · 干声") }
                         Button(enabled=state.link==Link.READY && !state.busy,onClick={vm.scene(96,2)}) { Text("空间：音量 96 · 混响") }
@@ -227,3 +229,4 @@ private fun ChoiceRow(label: String, options: List<Pair<Int, String>>, selected:
         }
     }
 }
+

@@ -14,6 +14,12 @@ import kotlinx.coroutines.flow.update
 data class PairedDevice(val name: String, val address: String)
 enum class Link { DISCONNECTED, CONNECTING, CHECKING, READY }
 data class AppState(
+    val scenes: List<SavedScene> = emptyList(),
+    val sceneStatus: String = "",
+    val sceneApplying: Boolean = false,
+    val diagnosis: ConnectionDiagnosis = ConnectionDiagnosis(),
+    val diagnosticDemo: Boolean = false,
+    val diagnosticVersion: String? = null,
     val link: Link = Link.DISCONNECTED,
     val devices: List<PairedDevice> = emptyList(),
     val device: PairedDevice? = null,
@@ -56,6 +62,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var lastNoteAt = 0L
     private val preferences = application.getSharedPreferences("takes", 0)
     private var archiveHealthy=true
+    private var scenesHealthy=true
+    private fun loadScenes() {
+        runCatching {
+            val saved=preferences.getString("scenes",null)
+            mutable.update { it.copy(scenes=if(saved==null) emptyList() else SceneArchive.decode(saved)) }
+        }.onFailure { scenesHealthy=false;notice("场景库读取失败，原数据已保留：${it.message}") }
+    }
+    fun saveScene(scene: SavedScene) {
+        runCatching {
+            check(scenesHealthy) { "场景库异常，暂不覆盖原数据" }
+            scene.validate()
+            val scenes=state.value.scenes.filterNot { it.id==scene.id }+scene.copy(name=scene.name.trim())
+            val text=SceneArchive.encode(scenes)
+            check(preferences.edit().putString("scenes",text).commit()) { "保存失败，请检查手机存储" }
+            mutable.update { it.copy(scenes=scenes) }
+            notice("场景已保存到手机")
+        }.onFailure { notice(it.message ?: "场景保存失败") }
+    }
+    fun deleteScene(id: String) {
+        runCatching {
+            check(scenesHealthy) { "场景库异常，暂不覆盖原数据" }
+            val scenes=state.value.scenes.filterNot { it.id==id }
+            check(preferences.edit().putString("scenes",SceneArchive.encode(scenes)).commit()) { "删除失败" }
+            mutable.update { it.copy(scenes=scenes) }
+            notice("场景已删除")
+        }.onFailure { notice(it.message ?: "删除失败") }
+    }
+    fun applyScene(scene: SavedScene) {
+        runCatching { scene.validate() }.onFailure { notice(it.message ?: "场景无效");return }
+        if(state.value.recording) { notice("请先停止录音");return }
+        if(scene.timbre==7 && !state.value.guitarReady) { notice("请先确认本次固件已接通吉他发声通路");return }
+        operation { protocol ->
+            stopRepeat()
+            mutable.update { it.copy(sceneApplying=true,sceneStatus="准备应用 ${scene.name}",keys=null) }
+            try {
+                applySceneSteps(scene, { command ->
+                    val reply=protocol.execute(command)
+                    if(command.args.size==1 && command.name!="KEY") mutable.update {
+                        it.copy(confirmed=it.confirmed+(command.name to command.args[0]))
+                    }
+                    reply
+                }) { done,total,label -> mutable.update {
+                    it.copy(sceneStatus="${scene.name}：已确认 $done/$total · $label")
+                } }
+                mutable.update { it.copy(sceneApplying=false,sceneStatus="${scene.name} 已应用，12 键回读一致；LED 指引与测试模式已关闭") }
+                notice("场景应用完成")
+            } catch(e: Exception) {
+                mutable.update { it.copy(sceneApplying=false,sceneStatus=e.message ?: "场景应用中断",keys=null) }
+                throw e
+            }
+        }
+    }
+    private fun log(line: String) {
+        val stamp=java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss.SSS"))
+        mutable.update { it.copy(logs=(it.logs+"$stamp $line").takeLast(500)) }
+    }
+    fun clearLogs() { mutable.update { it.copy(logs=emptyList()) };notice("通信记录已清空") }
+    fun diagnosticReport(): String = state.value.let {
+        DiagnosticReport.render(java.time.ZonedDateTime.now().toString(),it.diagnosticDemo,it.diagnosis,it.diagnosticVersion,it.logs)
+    }
+    private suspend fun handshake(protocol: ProtocolSession) {
+        mutable.update { it.copy(diagnosis=it.diagnosis.copy(ping=CheckResult.RUNNING,detail="等待 FPGA 回复 PONG")) }
+        protocol.execute(Command.of("PING"))
+        mutable.update { it.copy(diagnosis=it.diagnosis.copy(ping=CheckResult.PASSED,version=CheckResult.RUNNING,detail="已收到 PONG，正在读取固件版本")) }
+        protocol.execute(Command.of("VER"))
+        mutable.update { it.copy(diagnosis=it.diagnosis.copy(version=CheckResult.PASSED,
+            detail=if(it.demo) "模拟握手通过；真实接线、固件和发声仍待验证" else "协议握手通过；声音、灯光等功能仍需逐项验证")) }
+    }
     private fun persistTakes(takes:List<SavedTake>, selected:String?) {
         check(archiveHealthy) { "录音库无法读取，请先保留原数据" }
         preferences.edit().putString("archive",TakeArchive.encode(takes)).putString("selected",selected).apply()
@@ -115,6 +189,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         loadTake()
+        loadScenes()
         viewModelScope.launch {
             while (isActive) {
                 delay(250)
@@ -154,6 +229,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         disconnect()
         val token = generation
         mutable.update { it.copy(link = Link.CONNECTING, device = device, notice = "正在连接 ${device.name}…") }
+        mutable.update { it.copy(diagnosis=ConnectionDiagnosis(bluetooth=CheckResult.RUNNING),diagnosticDemo=false,diagnosticVersion=null) }
+        log("连接开始（真实设备）")
         connecting = viewModelScope.launch {
             var deadline: Job? = null
             try {
@@ -169,9 +246,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 deadline.cancel()
                 if (token != generation) { wire.close(); return@launch }
                 mutable.update { it.copy(link = Link.CHECKING, notice = "蓝牙已连接，正在确认琴的响应…") }
+                mutable.update { it.copy(diagnosis=it.diagnosis.copy(bluetooth=CheckResult.PASSED)) }
+                log("蓝牙连接已建立")
                 val protocol = attach(wire, token)
-                protocol.execute(Command.of("PING"))
-                protocol.execute(Command.of("VER"))
+                handshake(protocol)
                 if (token == generation) mutable.update { it.copy(link = Link.READY, notice = "连接成功，可以开始控制") }
             } catch (e: Exception) {
                 if (token == generation) disconnect("连接失败：${e.message ?: "请检查权限和设备"}")
@@ -194,7 +272,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             restartIfNeeded()
                             if (state.value.recording && message.running) mutable.update { it.copy(recordLabel=(if(it.demo) "模拟录音 · " else "")+"包含自动播放或混合演奏") }
                         }
-                        is Message.Version -> mutable.update { it.copy(version=message.value) }
+                        is Message.Version -> mutable.update { it.copy(version=message.value,diagnosticVersion=message.value) }
                         is Message.Keys -> mutable.update { it.copy(keys=message.pitches) }
                         is Message.NoteOn, is Message.NoteOff -> if (state.value.recording) {
                             runCatching { recorder?.accept(message) }.onFailure { stopRecording(); notice(it.message ?: "录音时间异常") }
@@ -207,13 +285,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onClosed = { reason -> if(token==generation) {
+                log("连接关闭：$reason")
+                mutable.update { it.copy(diagnosis=it.diagnosis.failed(reason)) }
                 if (state.value.recording) stopRecording()
                 stopRepeat()
                 generation++
                 mutable.update { it.copy(link=Link.DISCONNECTED,busy=false,board=null,keys=null,
                     confirmed=emptyMap(),version=null,guitarReady=false,downloadedSong=null,notice=reason) }
             } },
-            onLog = { line -> if(token==generation) mutable.update { it.copy(logs=(it.logs+line).takeLast(80)) } }
+            onLog = { line -> if(token==generation) log(line) }
         )
         session=protocol; protocol.start(); return protocol
     }
@@ -224,9 +304,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val wire=SimulatedTransport(viewModelScope)
         transport=wire
         mutable.update { it.copy(demo=true,device=null,link=Link.CHECKING,notice="模拟模式：不连接真实设备、不发声") }
+        mutable.update { it.copy(diagnosis=ConnectionDiagnosis(bluetooth=CheckResult.PASSED),diagnosticDemo=true,diagnosticVersion=null) }
+        log("连接开始（模拟设备，不验证真实蓝牙）")
         val protocol=attach(wire,token)
         viewModelScope.launch {
-            runCatching { protocol.execute(Command.of("PING")); protocol.execute(Command.of("VER")); protocol.execute(Command.of("KEY?")) }
+            runCatching { handshake(protocol); protocol.execute(Command.of("KEY?")) }
                 .onSuccess { if(token==generation) mutable.update { it.copy(link=Link.READY,notice="模拟设备已就绪；结果不代表实机验收") } }
                 .onFailure { if(token==generation) disconnect("模拟设备错误：${it.message}") }
         }
@@ -369,6 +451,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun disconnect(reason: String = "已断开；设备当前播放不会自动停止") {
+        if(state.value.link!=Link.DISCONNECTED) {
+            log(reason)
+            mutable.update { it.copy(diagnosis=it.diagnosis.failed(reason)) }
+        }
         if(state.value.recording) stopRecording()
         stopRepeat()
         generation++ // Fence callbacks and in-flight commands from the previous connection.
@@ -387,3 +473,4 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
     }
 }
+

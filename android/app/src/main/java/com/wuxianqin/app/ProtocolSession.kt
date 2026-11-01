@@ -61,6 +61,7 @@ class ProtocolSession(
                 song.events.forEachIndexed { index, event ->
                     synchronized(lock) { check(!closed) { "下载连接已关闭" } }
                     val command = Command.of("E", event.start, event.duration, event.pitch, event.velocity)
+                    onLog("→ ${command.encode().trimEnd()}")
                     transport.writeLine(command.encode())
                     progress(index + 1)
                     delay(4) // E has no ACK. Pace the board; the pending SE collector catches ERR.
@@ -120,3 +121,4 @@ class ProtocolSession(
         onClosed(reason)
     }
 }
+
