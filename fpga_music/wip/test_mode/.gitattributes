@@ -1,0 +1,2 @@
+# Preserve the restored historical controller byte-for-byte on Windows checkouts.
+test_mode_control.v -text

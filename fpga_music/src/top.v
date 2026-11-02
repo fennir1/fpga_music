@@ -250,10 +250,13 @@ module top #(
     wire [6:0] expression_brightness, expression_wet;
     wire signed [15:0] expression_bend_q15;
     wire expression_wet_valid, expression_wet_strobe;
+    wire test_mode;
+    wire [2:0] timbre_sel_engine;
+    wire fx_bypass, vibrato_disable;
     slider_controls #(
         .CLK_HZ(CLK_HZ), .BRIGHTNESS_DEFAULT(CUSTOM_BRIGHTNESS)
     ) u_slider_controls (
-        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(1'b0),
+        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(test_mode),
         .timbre_pos(adc_slider_position[0 +:7]), .timbre_valid(adc_slider_valid[0]),
         .bend_pos(adc_slider_position[7 +:7]), .bend_valid(adc_slider_valid[1]),
         .wet_pos(adc_slider_position[14 +:7]), .wet_valid(adc_slider_valid[2]),
@@ -286,6 +289,7 @@ module top #(
     wire signed [15:0] mixed_sample;
     wire mixed_valid;
     wire timbre_press;
+    wire timbre_held;
     wire [2:0] timbre_sel;
     button_event #(
         .DEBOUNCE_CYCLES(250000),
@@ -293,7 +297,7 @@ module top #(
     ) u_timbre_button (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .button_in(button_timbre_s),
-        .held(), .press_event(timbre_press), .release_event()
+        .held(timbre_held), .press_event(timbre_press), .release_event()
     );
     timbre_control #(.DEFAULT_TIMBRE(3'd0)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
@@ -336,7 +340,7 @@ module top #(
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
         .freq_words(voice_freq_words_bent), .velocities(voice_velocities),
-        .timbre_sel(timbre_sel), .custom_brightness(expression_brightness),
+        .timbre_sel(timbre_sel_engine), .custom_brightness(expression_brightness),
         .voice_active(voice_active), .voice_busy(synth_voice_busy),
         .busy(synth_busy), .overrun(synth_overrun),
         .alignment_error(synth_alignment_error),
@@ -361,6 +365,14 @@ module top #(
         .release_event()
     );
 
+    test_mode_control #(.HOLD_CYCLES(75_000_000), .TEST_TIMBRE(3'd6)) u_test_mode (
+        .clk(sys_clk), .rst_n(audio_rst_n),
+        .timbre_held(timbre_held), .vibrato_held(vibrato_held),
+        .timbre_sel_in(timbre_sel),
+        .test_mode(test_mode), .timbre_sel_out(timbre_sel_engine),
+        .fx_bypass(fx_bypass), .vibrato_disable(vibrato_disable)
+    );
+
     audio_vibrato #(
         .SAMPLE_RATE(48000),
         .VIBRATO_RATE_MILLIHZ(6000), // 速度：6Hz
@@ -370,7 +382,7 @@ module top #(
         .rst_n(audio_rst_n),
         .sample_in(mixed_sample),
         .sample_in_valid(mixed_valid),
-        .vibrato_enable(vibrato_held),
+        .vibrato_enable(vibrato_held && !vibrato_disable),
         .sample_in_ready(vibrato_ready),
         .sample_out(vibrato_sample),
         .sample_out_valid(vibrato_valid),

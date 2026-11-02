@@ -14,7 +14,7 @@
 // 0方波、1三角波：use_legacy_wave=1，partial_count=0，交由旧音源生成。
 // 2木琴：4分音；3清脆版钢琴：31分音；4管风琴：6分音。
 // 5灵活音色：8个整数谐波，亮度只改变第2到第8谐波的幅度。
-// 6、7不是有效音色：preset_valid=0，其他输出归零。
+// 6：32 路等幅测试音色，仅由测试模式强制选择；7：无效音色。
 // partial_count为6位计数，可表示32；partial_index是5位地址0..31。
 // partial_valid表示槽位已配置，不代表该分音此刻一定可听见。
 // 超出partial_count的查询，partial_valid=0，分音参数全部归零。
@@ -180,6 +180,18 @@ module timbre_presets (
         end
     endfunction
 
+    function [93:0] test_data;
+        input [4:0] address;
+        begin
+            test_data = {
+                21'd65536 + {1'b0, address, 15'd0}, // 1.0x .. 16.5x
+                16'd512,                            // 32 路总和 16384，留 6 dB 余量
+                25'd16777216,                       // 无自然衰减
+                {address, 27'd0}                    // 相位 0 .. 31/32 圈
+            };
+        end
+    endfunction
+
     always @* begin
         preset_valid = 1'd0;
         use_legacy_wave = 1'd0;
@@ -287,6 +299,24 @@ module timbre_presets (
                         partial_data[72:57] * {1'b0, custom_brightness};
                     partial_data[72:57] = brightness_product >> 7;
                 end
+            end
+
+            3'd6: begin
+                preset_valid = 1'd1;
+                use_legacy_wave = 1'd0;
+                partial_count = 6'd32;
+                attack_mul_q24 = 25'd16300000;
+                release_mul_q24 = 25'd16700000;
+                release_on_gate = 1'd1;
+                natural_stop_samples = 24'd0;
+                release_tail_samples = 24'd48000;
+                mix_gain_q15 = 16'd32768;
+                hammer_enable = 1'd0;
+                hammer_level_q15 = 16'd0;
+                hammer_attack_mul_q24 = 25'd0;
+                hammer_decay_mul_q24 = 25'd0;
+                hammer_length_samples = 24'd0;
+                partial_data = test_data(partial_index);
             end
 
             default: begin end

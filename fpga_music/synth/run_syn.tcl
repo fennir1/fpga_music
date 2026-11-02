@@ -85,6 +85,8 @@ add_file "C:/Users/gzgz5/projects/fpga_music/fpga_music/src/input_filter.v"
 add_file "$root/fpga_music/src/touch_audio.cst"
 add_file "$root/fpga_music/src/touch_audio.sdc"
 
+add_file "$root/fpga_music/wip/test_mode/test_mode_control.v"
+
 run syn
 run pnr
 run close
