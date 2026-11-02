@@ -4,7 +4,7 @@
 //
 // 输入是已经采样并消抖好的 0..127 位置（ADC 前端不在本模块里）：
 //   timbre_pos : 灵活音色亮度，直接映射 0..127 到 custom_brightness
-//   bend_pos   : 弯音，中心 64 不弯，两端约 ±2 半音
+//   bend_pos   : 单向上弯音，0 端归零，127 端约 +2 半音
 //   wet_pos    : 效果器湿度，直接映射 0..127 到 fx_wet_position
 //
 // 输出：
@@ -14,7 +14,7 @@
 //
 // 处理细节：
 //   - 弯音和亮度都有斜率限制，避免滑杆跳变产生 zipper noise；
-//   - 弯音中心有死区，轻碰中点不会跑音；
+//   - 弯音低端有死区，推回端头即可恢复原音；
 //   - 读数 invalid 时保持上一次的值，不会把声音拉回 0；
 //   - freeze=1（测试模式）时弯音归零、湿度归零，亮度保持不动。
 //
@@ -23,10 +23,9 @@
 // ============================================================================
 module slider_controls #(
     parameter integer CLK_HZ            = 50_000_000,
-    parameter integer BEND_CENTER       = 64,
-    parameter integer BEND_DEADZONE     = 2,
-    // 61 个有效档位 -> 4212*61>>6 = 4014，约 ±2 半音（2^(2/12)-1 = 0.1225）。
-    parameter integer BEND_RANGE_Q15    = 4212,
+    parameter integer BEND_DEADZONE     = 4,
+    // Full travel reaches +4014/32768, approximately +2 semitones.
+    parameter integer BEND_RANGE_Q15    = 4014,
     // 弯音每 SLEW_DIV 个时钟走 1 个 Q15 码；256 -> 满量程约 20 ms。
     parameter integer SLEW_DIV          = 256,
     // 亮度每 BRIGHT_SLEW_DIV 个时钟走 1 个码；4096 -> 满量程约 10 ms。
@@ -43,13 +42,13 @@ module slider_controls #(
 
     input  wire [6:0]         timbre_pos,    // 0..127
     input  wire               timbre_valid,
-    input  wire [6:0]         bend_pos,      // 0..127，64 为中心
+    input  wire [6:0]         bend_pos,      // 0..127，低端归零，向高端升音
     input  wire               bend_valid,
     input  wire [6:0]         wet_pos,       // 0..127
     input  wire               wet_valid,
 
     output reg  [6:0]         brightness,    // 0..127
-    output reg  signed [15:0] bend_q15,      // -4014..+4014 左右
+    output reg  signed [15:0] bend_q15,      // 0..+4014（默认参数）
     output reg  [6:0]         fx_wet_position,
     output reg                fx_wet_valid,
     output reg                fx_wet_strobe  // 单周期脉冲，默认 200 Hz
@@ -57,18 +56,17 @@ module slider_controls #(
     // ------------------------------------------------------------------
     // 弯音：位置 -> 目标 Q15
     // ------------------------------------------------------------------
-    localparam signed [8:0] DZ = BEND_DEADZONE;
-    // 中心到端点去掉死区后是 61 档；两端都截到 +-61，保证正负弯音对称。
-    localparam signed [8:0] MAX_STEPS = 9'sd61;
-
-    wire signed [8:0] bend_raw    = $signed({2'b00, bend_pos}) - BEND_CENTER;
-    wire signed [8:0] bend_dz     = (bend_raw >  DZ) ? (bend_raw - DZ) :
-                                    (bend_raw < -DZ) ? (bend_raw + DZ) : 9'sd0;
-    wire signed [8:0] bend_eff    = (bend_dz >  MAX_STEPS) ? MAX_STEPS :
-                                    (bend_dz < -MAX_STEPS) ? -MAX_STEPS : bend_dz;
-    wire signed [31:0] bend_scale = bend_eff * BEND_RANGE_Q15;
-    // 用 /64 而不是 >>>6：有符号除法向零截断，正负弯音才是 +-4014 对称。
-    wire signed [15:0] bend_target = freeze ? 16'sd0 : (bend_scale / 64);
+    // 0..DEADZONE is exactly neutral; the remaining travel spans the full range.
+    // genvar arithmetic is evaluated at elaboration: no run-time divider.
+    wire [15:0] bend_table [0:127];
+    genvar bend_index;
+    generate
+        for (bend_index=0; bend_index<128; bend_index=bend_index+1) begin : g_bend_table
+            assign bend_table[bend_index] = (bend_index <= BEND_DEADZONE) ? 16'd0 :
+                ((bend_index - BEND_DEADZONE) * BEND_RANGE_Q15 / (127 - BEND_DEADZONE));
+        end
+    endgenerate
+    wire signed [15:0] bend_target = freeze ? 16'sd0 : $signed(bend_table[bend_pos]);
 
     reg signed [15:0] bend_hold;     // 滑杆 invalid 时保持的目标
     always @(posedge clk or negedge rst_n) begin
@@ -155,7 +153,10 @@ module slider_controls #(
 
 `ifndef SYNTHESIS
     initial begin
-        if (BEND_RANGE_Q15 < 0) $fatal(1, "BEND_RANGE_Q15 must be non-negative");
+        if (BEND_RANGE_Q15 < 0 || BEND_RANGE_Q15 > 32767)
+            $fatal(1, "BEND_RANGE_Q15 must be 0..32767");
+        if (BEND_DEADZONE < 0 || BEND_DEADZONE >= 127)
+            $fatal(1, "BEND_DEADZONE must be 0..126");
         if (SLEW_DIV < 1)       $fatal(1, "SLEW_DIV must be at least 1");
         if (STROBE_CYCLES < 1)  $fatal(1, "STROBE_CYCLES must be at least 1");
     end

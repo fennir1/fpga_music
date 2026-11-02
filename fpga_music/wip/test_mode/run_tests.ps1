@@ -31,6 +31,17 @@ function Compile-Icarus([string]$Top, [string]$Output, [string[]]$Sources) {
 }
 Push-Location $repo
 try {
+    foreach ($test in @('tb_performance_controls','tb_bend_freq_word')) {
+        $sources = @("fpga_music/sim/$test.v",'fpga_music/src/bend_freq_word.v')
+        if ($test -eq 'tb_performance_controls') { $sources += 'fpga_music/src/slider_controls.v' }
+        $compiled = Join-Path $build "$test.vvp"
+        Compile-Icarus $test $compiled $sources
+        $result = & vvp $compiled 2>&1
+        $result | Tee-Object -FilePath (Join-Path $build "$test.log")
+        if ($LASTEXITCODE -ne 0 -or "$result" -notmatch 'PASS:' -or "$result" -match 'FAIL') {
+            throw "$test failed"
+        }
+    }
     $control = Join-Path $build 'control.vvp'
     Compile-Icarus 'tb_test_mode_control' $control @(
         'fpga_music/sim/tb_test_mode_control.v','fpga_music/wip/test_mode/test_mode_control.v')

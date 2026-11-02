@@ -3,6 +3,9 @@
 日期：2026-11-03。基线：`bad85b0`。器件：GW5AST-LV138PG484AC1/I0，B 版。
 工具：Icarus Verilog 12.0 devel、Node.js、Gowin V1.9.12.04 x64。
 
+此记录对应测试模式恢复提交 `a92b7c5` 的 RTL。后续端头升音改动见 `BEND_CHANGE.md`；
+下述 PnR 数值和位流哈希不代表端头升音改动后的构建结果。
+
 ## 已通过
 
 | 检查 | 结果 |
