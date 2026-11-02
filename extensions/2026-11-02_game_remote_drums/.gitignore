@@ -1,0 +1,5 @@
+# Local simulation binaries, PCM dumps and Kotlin test binaries are not source.
+work/
+*.vvp
+*.vcd
+*.jar
