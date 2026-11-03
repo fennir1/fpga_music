@@ -12,10 +12,16 @@ module visualizer_render(input wire clk,rst_n,input wire [11:0] x,y,
  assign rd_en=de&&x>=64&&x<960&&y>=128&&y<256;
  assign xy_rd_addr={xy_bank,yy[7:1],xx[7:1]};
  assign xy_rd_en=de&&x>=704&&x<960&&y>=288&&y<544;
+ reg [11:0] fft_top;
+ wire [7:0] input_height=fft_alive?(fft_heights>>(ram_x[8:4]*8)):8'd0;
  reg [11:0] px,py;reg de1,hs1,vs1;reg [23:0] next_rgb;
  always @(posedge clk or negedge rst_n)begin
-  if(!rst_n)begin px<=0;py<=0;de1<=0;hs1<=0;vs1<=0;rgb<=0;out_de<=0;out_hs<=0;out_vs<=0;end
-  else begin px<=x;py<=y;de1<=de;hs1<=hs;vs1<=vs;
+  if(!rst_n)begin px<=0;py<=0;de1<=0;hs1<=0;vs1<=0;rgb<=0;out_de<=0;out_hs<=0;out_vs<=0;
+   character<=32;text_x<=0;text_y<=0;big<=0;text_area<=0;text_color<=0;fft_top<=512;end
+  else begin
+   character<=character_next;text_x<=text_x_next;text_y<=text_y_next;big<=big_next;text_area<=text_area_next;text_color<=text_color_next;
+   fft_top<=12'd512-{4'd0,input_height};
+   px<=x;py<=y;de1<=de;hs1<=hs;vs1<=vs;
    rgb<=next_rgb;out_de<=de1;out_hs<=hs1;out_vs<=vs1;end
  end
  wire signed [15:0] minimum=rd_data[15:0],maximum=rd_data[31:16];
@@ -39,6 +45,7 @@ module visualizer_render(input wire clk,rst_n,input wire [11:0] x,y,
  localparam [8*3-1:0] LOW="LOW";
  localparam [8*4-1:0] HIGH="HIGH";
  localparam [8*3-1:0] LOG="LOG";
+ reg [7:0] character_next;reg [11:0] text_x_next,text_y_next;reg big_next,text_area_next;reg [23:0] text_color_next;
  reg [7:0] character;reg [11:0] text_x,text_y;reg big,text_area;reg [23:0] text_color;
     function [34:0] glyph;
         input [7:0] c;
@@ -91,33 +98,35 @@ module visualizer_render(input wire clk,rst_n,input wire [11:0] x,y,
 
 
  always @*begin
-  text_area=0;character=32;text_x=local_x;text_y=0;big=0;text_color=24'hc1d3e0;
-  if(py>=24&&py<52&&px>=32&&px<288)begin
-   text_area=1;text_x=px-32;text_y=py-24;big=1;
-   character=TITLE>>((15-text_x[8:4])*8);text_color=24'hffffff;
-  end else if(py>=82&&py<96&&px>=64&&px<240)begin
-   text_area=1;text_y=py-82;character=test_source?(TEST>>((10-local_x[8:4])*8)):(LIVE>>((7-local_x[8:4])*8));
-   text_color=test_source?24'hf8b850:24'h00d8ac;
-  end else if(!data_alive&&py>=82&&py<96&&px>=736&&px<848)begin
-   text_area=1;text_x=px-736;text_y=py-82;character=NODATA>>((6-text_x[8:4])*8);text_color=24'hff7050;
-  end else if(py>=288&&py<302&&px>=64&&px<256)begin
-   text_area=1;text_y=py-288;character=FFT>>((11-local_x[8:4])*8);text_color=24'h75acff;
-  end else if(py>=264&&py<278&&px>=704&&px<848)begin
-   text_area=1;text_x=px-704;text_y=py-264;
-   character=delay_xy?(DXY>>((7-text_x[8:4])*8)):(SXY>>((8-text_x[8:4])*8));text_color=24'hffcc66;
-  end else if(py>=518&&py<532)begin
-   text_y=py-518;
-   if(px>=64&&px<112)begin text_area=1;character=LOW>>((2-local_x[8:4])*8);end
-   else if(px>=288&&px<336)begin text_area=1;text_x=px-288;character=LOG>>((2-text_x[8:4])*8);end
-   else if(px>=512&&px<576)begin text_area=1;text_x=px-512;character=HIGH>>((3-text_x[8:4])*8);end
-  end else if(py>=566&&py<580&&px>=64&&px<240)begin
-   text_area=1;text_y=py-566;character=PEAK>>((10-local_x[8:4])*8);
-  end else if(py>=566&&py<580&&px>=416&&px<576)begin
-   text_area=1;text_x=px-416;text_y=py-566;
-   character=(data_alive&&stats[18])?(CLIP>>((3-text_x[8:4])*8)):
-    (data_alive&&stats[17])?(FULL>>((9-text_x[8:4])*8)):" ";
-   text_color=stats[18]?24'hff4038:24'hffc050;
+  text_area_next=0;character_next=32;text_x_next=ram_x;text_y_next=0;big_next=0;text_color_next=24'hc1d3e0;
+  if(y>=24&&y<52&&x>=32&&x<288)begin
+   text_area_next=1;text_x_next=x-32;text_y_next=y-24;big_next=1;
+   character_next=TITLE>>((15-text_x_next[8:4])*8);text_color_next=24'hffffff;
+  end else if(y>=82&&y<96&&x>=64&&x<240)begin
+   text_area_next=1;text_y_next=y-82;character_next=test_source?(TEST>>((10-ram_x[8:4])*8)):(LIVE>>((7-ram_x[8:4])*8));
+   text_color_next=test_source?24'hf8b850:24'h00d8ac;
+  end else if(!data_alive&&y>=82&&y<96&&x>=736&&x<848)begin
+   text_area_next=1;text_x_next=x-736;text_y_next=y-82;character_next=NODATA>>((6-text_x_next[8:4])*8);text_color_next=24'hff7050;
+  end else if(y>=288&&y<302&&x>=64&&x<256)begin
+   text_area_next=1;text_y_next=y-288;character_next=FFT>>((11-ram_x[8:4])*8);text_color_next=24'h75acff;
+  end else if(y>=264&&y<278&&x>=704&&x<848)begin
+   text_area_next=1;text_x_next=x-704;text_y_next=y-264;
+   character_next=delay_xy?(DXY>>((7-text_x_next[8:4])*8)):(SXY>>((8-text_x_next[8:4])*8));text_color_next=24'hffcc66;
+  end else if(y>=518&&y<532)begin
+   text_y_next=y-518;
+   if(x>=64&&x<112)begin text_area_next=1;character_next=LOW>>((2-ram_x[8:4])*8);end
+   else if(x>=288&&x<336)begin text_area_next=1;text_x_next=x-288;character_next=LOG>>((2-text_x_next[8:4])*8);end
+   else if(x>=512&&x<576)begin text_area_next=1;text_x_next=x-512;character_next=HIGH>>((3-text_x_next[8:4])*8);end
+  end else if(y>=566&&y<580&&x>=64&&x<240)begin
+   text_area_next=1;text_y_next=y-566;character_next=PEAK>>((10-ram_x[8:4])*8);
+  end else if(y>=566&&y<580&&x>=416&&x<576)begin
+   text_area_next=1;text_x_next=x-416;text_y_next=y-566;
+   character_next=(data_alive&&stats[18])?(CLIP>>((3-text_x_next[8:4])*8)):
+    (data_alive&&stats[17])?(FULL>>((9-text_x_next[8:4])*8)):" ";
+   text_color_next=stats[18]?24'hff4038:24'hffc050;
   end
+ end
+ always @*begin
   next_rgb=24'h0d1621;
   if(py>=72&&py<104)next_rgb=24'h172535;
   if(px>=63&&px<=960&&py>=127&&py<=256)begin
@@ -132,7 +141,7 @@ module visualizer_render(input wire clk,rst_n,input wire [11:0] x,y,
    next_rgb=24'h09131c;
    if(px==63||px==576||py==319||py==512)next_rgb=24'h587080;
    else if(py==368||py==416||py==464)next_rgb=24'h203344;
-   if(px>=64&&px<576&&py>=320&&py<512&&py>=512-height&&local_x[3:0]>=2&&local_x[3:0]<14)
+   if(px>=64&&px<576&&py>=320&&py<512&&py>=fft_top&&local_x[3:0]>=2&&local_x[3:0]<14)
     next_rgb=24'h498eff;
   end
   if(px>=703&&px<=960&&py>=287&&py<=544)begin

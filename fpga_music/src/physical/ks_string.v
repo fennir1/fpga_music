@@ -19,7 +19,7 @@
 // 和 tools/ks_guitar.py 逐位一致（同一个 LFSR、同一种算术右移、同样的截断），
 // sim/tb_ks_string.v 用 --golden 导出的样本序列逐样本比对。
 //
-// 时序：每个音频样本用 S_IDLE→S_RD0→S_RD1→S_WR 四个时钟。48 kHz 下一个样本有
+// 时序：每个音频样本使用分级插值、滤波和衰减流水，最多八个时钟。48 kHz 下一个样本有
 // 1041 个时钟，8 条弦并行也只占 4 个，余量很大。
 //
 // 延迟线 1024×16 bit，综合成 1 块 BSRAM（简单双口：一读一写）。
@@ -49,10 +49,7 @@ module ks_string #(
 );
     localparam integer QUIET_W = 13;
 
-    localparam [1:0] S_IDLE = 2'd0;
-    localparam [1:0] S_RD0  = 2'd1;
-    localparam [1:0] S_RD1  = 2'd2;
-    localparam [1:0] S_WR   = 2'd3;
+    localparam [2:0] S_IDLE=0,S_RD0=1,S_RD1=2,S_INTERP=3,S_FILTER=4,S_ATTEN=5,S_RESIDUE=6,S_WR=7;
 
     // ---------------------------------------------------------------- 延迟线
     reg signed [15:0] mem [0:DEPTH-1];
@@ -65,7 +62,7 @@ module ks_string #(
     end
 
     // ---------------------------------------------------------------- 状态
-    reg [1:0]         state;
+    reg [2:0]         state;
     reg [ADDR_W-1:0]  ptr;          // 写指针 / 当前波前位置
     reg [ADDR_W-1:0]  n_reg;        // 本音的延迟线长度 N
     reg [FRAC_BITS-1:0] frac_reg;   // 本音的分数延迟
@@ -103,7 +100,9 @@ module ks_string #(
     wire signed [16:0] delta_a   = {a_data[15], a_data};
     wire signed [16:0] delta_b   = {rdata[15], rdata};
     wire signed [17:0] delta     = delta_b - delta_a;
-    wire signed [31:0] interp_prod = delta * $signed({1'b0, frac_reg});
+    reg signed [31:0] interp_prod;
+    reg signed [15:0] x_q,lp_q;
+    reg signed [31:0] att_prod_q,att_sum_q;
     wire signed [16:0] x_wide    = delta_a + (interp_prod >>> FRAC_BITS);
     wire signed [15:0] x_val     = x_wide[15:0];
 
@@ -115,9 +114,9 @@ module ks_string #(
     // 这样整数乘法的截断不会把小信号"卡住"（长期平均等于精确的 1-atten/32768）。
     // 参数声明成无符号，乘法前要 $signed，否则负样本会被当成大正数。
     wire [15:0]       atten_sel = damping_r ? ATTEN_RELEASE : ATTEN_DECAY;
-    wire signed [31:0] att_prod = lp_raw * $signed(atten_sel);
-    wire signed [31:0] att_sum  = att_prod + $signed({1'b0, att_res});
-    wire signed [15:0] lp_out   = lp_raw - att_sum[30:15];
+    wire signed [31:0] att_prod = lp_q * $signed(atten_sel);
+    wire signed [31:0] att_sum = att_sum_q;
+    wire signed [15:0] lp_out = lp_q - att_sum[30:15];
     wire [14:0]       att_res_n = att_sum[14:0];
 
     wire [ADDR_W:0]   ptr_inc   = {1'b0, ptr} + 1'b1;
@@ -127,6 +126,7 @@ module ks_string #(
     // ---------------------------------------------------------------- 主状态机
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            interp_prod<=0;x_q<=0;lp_q<=0;att_prod_q<=0;att_sum_q<=0;
             state      <= S_IDLE;
             ptr        <= {ADDR_W{1'b0}};
             raddr      <= {ADDR_W{1'b0}};
@@ -198,14 +198,18 @@ module ks_string #(
                     // ---------------------------------------------- 收 mem[ptr]
                     S_RD1: begin
                         a_data <= rdata;
-                        state  <= S_WR;
+                        state <= S_INTERP;
                     end
 
                     // ---------------------------------------------- 算 + 写回
+                    S_INTERP: begin interp_prod<=delta*$signed({1'b0,frac_reg});state<=S_FILTER;end
+                    S_FILTER: begin x_q<=x_val;lp_q<=lp_raw;state<=S_ATTEN;end
+                    S_ATTEN: begin att_prod_q<=att_prod;state<=S_RESIDUE;end
+                    S_RESIDUE: begin att_sum_q<=att_prod_q+$signed({1'b0,att_res});state<=S_WR;end
                     S_WR: begin
                         mem[ptr]   <= lp_out;
                         ptr        <= wrap ? {ADDR_W{1'b0}} : ptr + 1'b1;
-                        x_prev     <= x_val;
+                        x_prev     <= x_q;
                         att_res    <= att_res_n;
                         sample_out <= lp_out;
                         sample_valid <= 1'b1;

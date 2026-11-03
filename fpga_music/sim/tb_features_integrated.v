@@ -30,7 +30,7 @@ module tb_features;
     wire [7:0] tx_data;
     feature_hub #(.REMOTE_TIMEOUT_SAMPLES(16)) dut(
         clk,rst_n,sample_ce,cmd_valid,parse_ok,1'b0,code,argc,a0,a1,a2,a3,claim,ready,
-        physical_on,notes,velocities,lb,lw,lc,lcount,laddr,lfpt,lstart,ldur,lpitch,
+        physical_on,physical_on[2:0],notes,velocities,lb,lw,lc,lcount,laddr,lfpt,lstart,ldur,lpitch,
         custom_valid,load_error,mode,running,finished,guide,next_key,left_ticks,beat,
         hit,wrong,miss,rg,ron,roff,rn,rv,timed_out,ds,dv,da,tx_ready,tx_valid,tx_data,tx_busy);
     integer line_len=0,line_count=0;

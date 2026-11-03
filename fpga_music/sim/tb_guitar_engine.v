@@ -10,7 +10,7 @@
 //     ../src/physical/note_to_delay.v && vvp tb_ge.vvp
 module tb_guitar_engine;
     localparam integer STRINGS = 8;
-    localparam integer CE_PERIOD = 12;      // 真实是 1041，这里缩短但大于混音窗口 8
+    localparam integer CE_PERIOD = 20;      // accelerated, above pipelined mix window
 
     reg clk = 1'b0;
     reg rst_n = 1'b0;
@@ -137,7 +137,7 @@ module tb_guitar_engine;
             errors = errors + 1;
         end
         $display("三音和弦：%0d 个有效样本，峰值 %0d", valid_cnt, peak3);
-        if (valid_cnt < 200) begin
+        if (valid_cnt < (3000/CE_PERIOD)-5) begin
             $display("** 有效样本太少：%0d（%0d 拍里每 %0d 拍应该出一个）",
                      valid_cnt, 3000, CE_PERIOD);
             errors = errors + 1;

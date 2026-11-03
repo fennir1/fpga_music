@@ -28,6 +28,20 @@ module game_core #(
     output reg [5:0] beat_pos
 );
     reg active_mode;
+    reg [15:0] target_start_q;
+    reg [6:0] target_pitch_q;
+    reg [7:0] target_index_q;
+    reg [11:0] pending_press;
+    wire target_ready=(target_index_q==index);
+    wire [11:0] press=key_on|pending_press;
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n) begin target_start_q<=0;target_pitch_q<=60;target_index_q<=0;pending_press<=0;end
+        else begin
+            target_start_q<=target_start;target_pitch_q<=target_pitch;target_index_q<=index;
+            if(!running || start || stop || target_ready) pending_press<=0;
+            else pending_press<=pending_press|key_on;
+        end
+    end
     reg [15:0] sample_count, fpt;
     reg [7:0] count_latched;
     reg previous_start;
@@ -38,19 +52,19 @@ module game_core #(
     always @* begin
         target_mask=0; matching=0; preview_key=15;
         for(k=11;k>=0;k=k-1) begin
-            if(key_notes[k*7 +:7]==target_pitch) begin
+            if(key_notes[k*7 +:7]==target_pitch_q) begin
                 target_mask=12'b1<<k; // lowest matching physical key for guide
-                matching[k]=key_on[k];
+                matching[k]=press[k];
             end
             if(preview_valid && key_notes[k*7 +:7]==preview_pitch) preview_key=k;
         end
     end
     wire [16:0] now_tick={1'b0,tick};
-    wire [16:0] due={1'b0,target_start};
+    wire [16:0] due={1'b0,target_start_q};
     wire in_window=(now_tick+WINDOW_TICKS>=due) && (now_tick<=due+WINDOW_TICKS);
-    wire one_press=(key_on!=0) && ((key_on & (key_on-12'd1))==0);
+    wire one_press=(press!=0) && ((press & (press-12'd1))==0);
     wire correct=one_press && (matching!=0) &&
-                 (active_mode ? in_window : tick>=target_start);
+                 (active_mode ? in_window : tick>=target_start_q);
     wire expired=active_mode && now_tick>due+WINDOW_TICKS;
     assign ticks_to_target=(running && tick<target_start) ? target_start-tick : 16'd0;
     always @(posedge clk or negedge rst_n) begin
@@ -70,19 +84,19 @@ module game_core #(
                 fault<=(song_count==0 || song_fpt==0) ? 1 : 0;
                 running<=(song_count!=0 && song_fpt!=0);
             end else if(running) begin
-                if(target_mask==0) begin fault<=2; running<=0; end
+                if(target_ready && target_mask==0) begin fault<=2; running<=0; end
                 // Avoid hitting two successive targets in overlapping judgement windows.
-                else if(active_mode && have_previous && due<=previous_target+2*WINDOW_TICKS) begin
+                else if(target_ready && active_mode && have_previous && due<=previous_target+2*WINDOW_TICKS) begin
                     fault<=3; running<=0;
                 end else begin
-                    if(sample_ce && (active_mode || tick<target_start)) begin
+                    if(sample_ce && (active_mode || !target_ready || tick<target_start_q)) begin
                         if(sample_count==fpt-1'b1) begin
                             sample_count<=0;
                             if(tick!=16'hffff) tick<=tick+1'b1;
                             if(beat_pos==47) beat_pos<=0; else beat_pos<=beat_pos+1'b1;
                         end else sample_count<=sample_count+1'b1;
                     end
-                    if(correct || expired) begin
+                    if(target_ready && (correct || expired)) begin
                         previous_target<=due; have_previous<=1;
                         if(correct) begin hits<=hits+1'b1; hit_pulse<=1; end
                         else begin missed<=missed+1'b1; miss_pulse<=1; end
@@ -90,7 +104,7 @@ module game_core #(
                             running<=0; finished<=1;
                         end else index<=index+1'b1;
                     end
-                    if(key_on!=0 && !correct) begin
+                    if(target_ready && press!=0 && !correct) begin
                         if(wrong!=16'hffff) wrong<=wrong+1'b1;
                         wrong_pulse<=1;
                     end

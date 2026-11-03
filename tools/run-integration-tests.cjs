@@ -1,6 +1,8 @@
 // Requires Node.js and Icarus Verilog in PATH. No npm dependencies.
 const fs=require('fs'),cp=require('child_process'),path=require('path');
 const root=path.resolve(__dirname,'..'),build=path.join(root,'build','rtl-tests');fs.mkdirSync(build,{recursive:true});
+fs.mkdirSync(path.join(build,'build/sim'),{recursive:true});
+fs.copyFileSync(path.join(root,'fpga_music/sim/ks_golden.hex'),path.join(build,'ks_golden.hex'));
 const integration=process.argv.includes('--integration');let tests=[];
 if(integration){
  const production=JSON.parse(fs.readFileSync(path.join(root,'fpga_music/synth/integration-files.json'),'utf8'))
@@ -16,6 +18,11 @@ if(integration){
  tests.push({name:'tb_bt_controls',files:['fpga_music/sim/tb_bt_controls.v','fpga_music/src/controls/volume_control.v','fpga_music/src/controls/timbre_control.v','fpga_music/src/octave_control.v','fpga_music/src/fx/effect_control_v2.v']});
  tests.push({name:'tb_audio_capacity',files:['fpga_music/sim/tb_audio_capacity.v','fpga_music/src/poly_voice_square.v','fpga_music/src/instrument_voice_shared.v','fpga_music/src/timbre_presets.v','fpga_music/src/sine_rom.v','fpga_music/src/adsr_envelope.v','fpga_music/src/physical/guitar_engine.v','fpga_music/src/physical/ks_string.v','fpga_music/src/physical/note_to_delay.v']});
 }
+if(!integration){
+ tests.push({name:'tb_ks_string',files:['fpga_music/sim/tb_ks_string.v','fpga_music/src/physical/ks_string.v']});
+ tests.push({name:'tb_guitar_engine',files:['fpga_music/sim/tb_guitar_engine.v','fpga_music/src/physical/guitar_engine.v','fpga_music/src/physical/ks_string.v','fpga_music/src/physical/note_to_delay.v']});
+ tests.push({name:'tb_display',files:['fpga_music/sim/tb_hdmi_display.sv','fpga_music/sim/fixtures/scope_demo_source.v','fpga_music/sim/fixtures/scope_sine_rom.v','fpga_music/sim/fixtures/pcm_delay32.v',...fs.readdirSync(path.join(root,'fpga_music/src/hdmi')).filter(f=>f.endsWith('.v')).map(f=>'fpga_music/src/hdmi/'+f)]});
+}
 let fail=0;
 for(const test of tests){
  const out=path.join(build,test.name+'.vvp');fs.rmSync(out,{force:true});
@@ -24,7 +31,7 @@ for(const test of tests){
  if(compiled.status!==0){console.error('COMPILE FAIL',test.name,compiled.status);fail++;continue;}
  const run=cp.spawnSync('vvp',[out],{cwd:build,encoding:'utf8',timeout:600000});
  const output=(run.stdout||'')+(run.stderr||'');fs.writeFileSync(path.join(build,test.name+'.log'),output);
- if(run.status!==0||!/\b(?:ALL )?PASS\b/.test(output)){console.error('FAIL',test.name,output.slice(-1200));fail++;}
+ if(run.status!==0||!/\bPASS(?:ED)?\b/.test(output)){console.error('FAIL',test.name,output.slice(-1200));fail++;}
  else console.log('PASS',test.name);
 }
 console.log('pass='+(tests.length-fail)+' fail='+fail);process.exitCode=fail?1:0;

@@ -17,6 +17,7 @@ module feature_hub #(
     input wire signed [15:0] a0,a1,a2,a3,
     output wire cmd_claim, cmd_ready,
     input wire [11:0] physical_on,
+    input wire [2:0] physical_pad_on,
     input wire [83:0] effective_key_notes, physical_velocities,
     input wire load_begin,load_write,load_commit,
     input wire [7:0] load_count,load_addr,
@@ -90,7 +91,7 @@ module feature_hub #(
         .note_gate(remote_gate),.note_on(remote_on),.note_off(remote_off),
         .notes(remote_notes),.velocities(remote_velocities),.timed_out(remote_timed_out));
     // Physical pads 0/1/2; explicit mapping, unaffected by melodic pitch/octave.
-    wire [2:0] pad_trigger=(performance_mode==2 ? physical_on[2:0] : 3'd0)|remote_drum_trigger;
+    wire [2:0] pad_trigger=(performance_mode==2 ? physical_pad_on : 3'd0)|remote_drum_trigger;
     wire [20:0] pad_velocities={
         remote_drum_trigger[2] ? remote_drum_velocities[20:14] : physical_velocities[20:14],
         remote_drum_trigger[1] ? remote_drum_velocities[13:7] : physical_velocities[13:7],

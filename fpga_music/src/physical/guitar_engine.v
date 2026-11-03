@@ -136,9 +136,9 @@ module guitar_engine #(
 
     // ---------------------------------------------------------------- 混音
     localparam integer MIX_LEVELS = $clog2(STRINGS);
-    localparam integer WIN_LAST = 7 + MIX_LEVELS;
+    localparam integer WIN_LAST = 10 + MIX_LEVELS;
 
-    reg [3:0]  win;
+    reg [$clog2(WIN_LAST+2)-1:0] win;
     reg signed [21:0] acc;
     integer k;
 

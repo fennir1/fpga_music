@@ -47,6 +47,7 @@ module bt_top #(
 
     // ---- 触摸键那一路（已合并好的 12 槽；不用就全接 0）----
     input wire [11:0] physical_on,
+    input wire [2:0] physical_pad_on,
     input wire [83:0] effective_key_notes, physical_velocities,
     input wire test_mode,
     output wire [1:0] performance_mode,
@@ -163,7 +164,7 @@ module bt_top #(
         .clk(clk), .rst_n(rst_n), .sample_ce(sample_ce), .test_mode(test_mode),
         .cmd_valid(cmd_valid), .parse_ok(parse_ok), .cmd_code(cmd_code), .arg_count(arg_cnt),
         .a0(a0), .a1(a1), .a2(a2), .a3(a3), .cmd_claim(feature_claim), .cmd_ready(feature_ready),
-        .physical_on(physical_on), .effective_key_notes(effective_key_notes), .physical_velocities(physical_velocities),
+        .physical_on(physical_on), .physical_pad_on(physical_pad_on), .effective_key_notes(effective_key_notes), .physical_velocities(physical_velocities),
         .load_begin(load_begin), .load_write(wr_en), .load_commit(load_commit),
         .load_count(a0[7:0]), .load_fpt(a1[15:0]), .load_addr(wr_addr),
         .load_start(wr_data[35:20]), .load_duration(wr_data[19:12]), .load_pitch(wr_data[11:5]),

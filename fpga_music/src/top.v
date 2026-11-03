@@ -291,7 +291,7 @@ module top #(
     bt_top #(.CLK_HZ(CLK_HZ),.BAUD(BT_BAUD),.BASE_NOTE(BASE_NOTE)) u_bt (
         .clk(sys_clk),.rst_n(rst_n),.sample_ce(sample_ce),.bt_rx(bt_rx),.bt_tx(bt_tx),
         .ext_song_sel(4'd0),.ext_auto_play(1'b0),.ext_restart(1'b0),
-        .physical_on(velocity_key_on & velocity_note_allowed),.effective_key_notes(octave_key_notes),.physical_velocities(velocity_key_values),
+        .physical_pad_on(velocity_key_on[2:0]),.physical_on(velocity_key_on & velocity_note_allowed),.effective_key_notes(octave_key_notes),.physical_velocities(velocity_key_values),
         .test_mode(test_mode),.performance_mode(performance_mode),.game_running(game_running),
         .guide_mask(guide_mask),.guide_next_key(guide_next_key),
         .remote_gate(remote_gate),.remote_on(remote_on),.remote_off(remote_off),
@@ -331,7 +331,7 @@ module top #(
         .event_valid(final_valid),
         .key_gate(final_gate), .key_on(final_on), .key_notes(final_notes), .key_velocities(final_vels),
 
-        .env_active(timbre_sel==7 && !test_mode ? guitar_active : voice_active),
+        .env_active(voice_active),
         .voice_gate(voice_gate),
         .voice_trigger(voice_trigger),
         .voice_notes(voice_notes),
@@ -389,7 +389,7 @@ module top #(
     wire [VOICE_COUNT-1:0] synth_voice_busy;
     wire synth_busy, synth_overrun, synth_alignment_error;
     poly_voice_square #(.VOICE_COUNT(VOICE_COUNT),.VOICES_PER_ENGINE(4)) u_engine (
-        .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
+        .clk(sys_clk), .rst_n(audio_rst_n && performance_mode!=2), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
         .freq_words(voice_freq_words_bent), .velocities(voice_velocities),
         .timbre_sel(test_mode ? 3'd6 : timbre_sel), .custom_brightness(expression_brightness),
@@ -401,10 +401,18 @@ module top #(
     );
     wire signed [15:0] guitar_sample, performance_sample;
     wire guitar_valid, performance_valid;
-    wire [VOICE_COUNT-1:0] guitar_active;
-    guitar_engine #(.STRINGS(VOICE_COUNT)) u_guitar (
-        .clk(sys_clk),.rst_n(audio_rst_n && timbre_sel==7 && !test_mode),.sample_ce(sample_ce),
-        .voice_gate(voice_gate),.voice_trigger(voice_trigger),.voice_notes(voice_notes),.voice_velocities(voice_velocities),
+    wire [7:0] guitar_active,guitar_gate,guitar_trigger;
+    wire [55:0] guitar_notes,guitar_velocities;
+    wire guitar_rst_n=audio_rst_n && timbre_sel==7 && !test_mode && performance_mode!=2;
+    music_voice_allocator #(.VOICE_COUNT(8)) u_guitar_allocator (
+        .clk(sys_clk),.rst_n(guitar_rst_n),.event_valid(final_valid),
+        .key_gate(final_gate),.key_on(final_on),.key_notes(final_notes),.key_velocities(final_vels),
+        .env_active(guitar_active),.voice_gate(guitar_gate),.voice_trigger(guitar_trigger),
+        .voice_notes(guitar_notes),.voice_velocities(guitar_velocities)
+    );
+    guitar_engine #(.STRINGS(8)) u_guitar (
+        .clk(sys_clk),.rst_n(guitar_rst_n),.sample_ce(sample_ce),
+        .voice_gate(guitar_gate),.voice_trigger(guitar_trigger),.voice_notes(guitar_notes),.voice_velocities(guitar_velocities),
         .sample_out(guitar_sample),.sample_valid(guitar_valid),.string_active(guitar_active)
     );
     feature_audio_mix u_feature_audio (

@@ -5,8 +5,8 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
     input wire signed [15:0] sample,input wire ack_toggle,
     output reg result_toggle,output reg [255:0] result);
     localparam COLLECT=0,RA=1,LA=2,RB=3,LB=4,MUL=5,ROT=6,WA=7,WB=8,ADV=9,
-        SR=10,SL=11,SM=12,SS=13,PUB=14,WAIT_ACK=15;
-    reg [3:0] state,stage;
+        SR=10,SL=11,SM=12,SS=13,PUB=14,WAIT_ACK=15,PEAK=16,HEIGHT=17,STORE=18;
+    reg [4:0] state;reg [3:0] stage;
     reg [9:0] count,base,offset,half,scan_index;
     reg [4:0] band;
     reg full,ack_meta,ack_sync;
@@ -67,7 +67,8 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
         endcase
     end
     reg [35:0] square_re,square_im;
-    reg [36:0] max_power;
+    reg [36:0] max_power,power_q,peak_q;
+    reg [7:0] height_q;
     wire [36:0] power={1'b0,square_re}+{1'b0,square_im};
     wire [36:0] band_peak=(power>max_power)?power:max_power;
     always @(posedge clk or negedge rst_n)begin
@@ -76,7 +77,7 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
             band<=0;full<=0;ack_meta<=0;ack_sync<=0;result_toggle<=0;result<=0;
             win_v1<=0;win_v2<=0;addr1<=0;addr2<=0;raw<=0;window_product<=0;
             ar<=0;ai<=0;br<=0;bi<=0;rr<=0;ii<=0;ri<=0;ir<=0;tr<=0;ti<=0;
-            square_re<=0;square_im<=0;max_power<=0;
+            square_re<=0;square_im<=0;max_power<=0;power_q<=0;peak_q<=0;height_q<=0;
         end else begin
             ack_meta<=ack_toggle;ack_sync<=ack_meta;
             win_v1<=accept;win_v2<=win_v1;
@@ -111,10 +112,13 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
             SR:state<=SL;
             SL:begin br<=ram_q[35:18];bi<=ram_q[17:0];state<=SM;end
             SM:begin square_re<=br*br;square_im<=bi*bi;state<=SS;end
-            SS:begin
+            SS:begin power_q<=power;state<=PEAK;end
+            PEAK:begin peak_q<=(power_q>max_power)?power_q:max_power;state<=HEIGHT;end
+            HEIGHT:begin height_q<=log_height(peak_q);state<=STORE;end
+            STORE:begin
                 if(scan_index==upper_bin(band)-1)begin
-                    result[band*8+:8]<=log_height(band_peak);band<=band+1'b1;max_power<=0;
-                end else max_power<=band_peak;
+                    result[band*8+:8]<=height_q;band<=band+1'b1;max_power<=0;
+                end else max_power<=peak_q;
                 if(scan_index==511)state<=PUB;else begin scan_index<=scan_index+1'b1;state<=SR;end
             end
             PUB:begin result_toggle<=~result_toggle;state<=WAIT_ACK;end
