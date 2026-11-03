@@ -36,6 +36,8 @@ module effect_control_v2 (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       next_event,
+    input wire ext_set, force_bypass,
+    input wire [1:0] ext_value,
     input  wire       bypass_toggle,
     input  wire       sample_en,
     input  wire [8:0] wet_gain_q8,
@@ -72,6 +74,8 @@ module effect_control_v2 (
     // bring the wet path up.  A bypass press requests either dry or the
     // selected effect.
     wire [1:0] request_now =
+        (force_bypass === 1'b1) ? 2'd0 :
+        (ext_set === 1'b1) ? ext_value :
         bypass_toggle ? (bypass_next ? 2'd0 : sel_next) :
         next_event    ? (bypass      ? 2'd0 : sel_next) :
                         requested_mode;
@@ -91,13 +95,13 @@ module effect_control_v2 (
         end else begin
             mode_changed <= 1'b0;
 
-            if (next_event)
-                selected_mode <= sel_next;
+            if (ext_set === 1'b1 && ext_value != 0) selected_mode <= ext_value;
+            else if (next_event) selected_mode <= sel_next;
 
-            if (bypass_toggle)
-                bypass <= bypass_next;
+            if (ext_set === 1'b1) bypass <= (ext_value == 0);
+            else if (bypass_toggle) bypass <= bypass_next;
 
-            if (next_event || bypass_toggle)
+            if (next_event || bypass_toggle || ext_set === 1'b1)
                 requested_mode <= request_now;
 
             // Only commit when the wet path has reached silence, so the old

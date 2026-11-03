@@ -16,8 +16,11 @@
 //   seq_notes    该键当前音高（MIDI）
 //   seq_vels     该键当前力度（7 位，低两位恒 0）
 //
-// 歌词/曲谱只允许落在 BASE_NOTE..BASE_NOTE+11，song2rom.py 已经校验过，
-// 所以 note - BASE_NOTE 就是触摸键号，LED 指引可以直接用。
+// 音高是绝对 MIDI（0..127），不限于 BASE_NOTE..BASE_NOTE+11。
+// note_map 把它拆成两样东西：
+//   slot   = note % 12           12 键接口的槽号，LED 指引按槽号点灯
+//   octave = floor(note/12) - 5  相对 C4 的档位，给 LCD/人手换挡提示
+// 同一音名跨八度共用同一个 slot，这是刻意的：灯只表示音名，八度交给 LCD。
 //
 // 走带控制：
 //   run=0       暂停，tick 停住，已按下的音保持（松手由 restart/stop 负责）
@@ -29,8 +32,12 @@
 //   远大于 allocator 一批的最坏耗时，所以不提供背压。
 // ============================================================================
 module sequencer_core #(
+    // 八度档位的参考音；槽位固定是 note%12，和 BASE_NOTE 无关。
     parameter integer BASE_NOTE = 60,
-    parameter integer KEY_COUNT = 12
+    // 1 = 曲库接到蓝牙下载槽（song_sel==8 时读一片可写 RAM）
+    // 0 = 只读内置 ROM，和加蓝牙之前完全一样
+    // 默认 0，所以原来那些 testbench 不用改也能编译运行。
+    parameter integer USE_BT_RAM = 0
 )(
     input  wire        clk,
     input  wire        rst_n,
@@ -39,6 +46,15 @@ module sequencer_core #(
     input  wire        run,
     input  wire        restart,
     input  wire        loop_en,
+
+    // ---- 下载槽写口（USE_BT_RAM=0 时不接，留着悬空即可）----
+    input  wire        dl_wr_en,
+    input  wire [7:0]  dl_wr_addr,
+    input  wire [35:0] dl_wr_data,
+    input  wire        dl_valid,
+    input  wire [7:0]  dl_events,
+    input  wire [15:0] dl_fpt,
+    input  wire [15:0] dl_length,
 
     output reg  [11:0] seq_gate,
     output wire [11:0] seq_on,
@@ -51,6 +67,12 @@ module sequencer_core #(
     output reg  [15:0] ticks_to_next,
     output reg  [3:0]  next_key0,
     output reg  [3:0]  next_key1,
+    output reg  [6:0]  next_note0,
+    output reg  [6:0]  next_note1,
+    output reg  signed [4:0] next_octave0,   // 下一个音的八度档位，给 LCD
+    output reg  signed [4:0] next_octave1,
+    output reg  [6:0]  cur_note,             // 正在响的绝对音高
+    output reg  signed [4:0] cur_octave,     // 正在响的八度档位，给 LCD
     output reg         note_active,
     output reg         song_end
 );
@@ -65,14 +87,32 @@ module sequencer_core #(
     wire [7:0]  song_events;
     wire [15:0] frames_per_tick;
 
-    song_rom u_rom (
-        .clk(clk), .song_sel(song_sel), .addr(rom_addr), .data(rom_data)
-    );
+    // 两个分支只有实例不同：默认用只读 ROM，接了蓝牙就换成带写口的替身。
+    // 替身对外端口和原来完全一致，上层其它代码一行都不用改。
+    generate
+    if (USE_BT_RAM) begin : g_bt_rom
+        bt_song_ram #(.MAX_EVENTS(256)) u_rom (
+            .clk(clk), .song_sel(song_sel), .addr(rom_addr), .data(rom_data),
+            .wr_en(dl_wr_en), .wr_addr(dl_wr_addr), .wr_data(dl_wr_data)
+        );
 
-    song_info u_info (
-        .song_sel(song_sel), .events(song_events),
-        .frames_per_tick(frames_per_tick), .length_ticks()
-    );
+        bt_song_info u_info (
+            .song_sel(song_sel), .events(song_events),
+            .frames_per_tick(frames_per_tick), .length_ticks(),
+            .dl_valid(dl_valid), .dl_events(dl_events),
+            .dl_fpt(dl_fpt), .dl_length(dl_length)
+        );
+    end else begin : g_plain_rom
+        song_rom u_rom (
+            .clk(clk), .song_sel(song_sel), .addr(rom_addr), .data(rom_data)
+        );
+
+        song_info u_info (
+            .song_sel(song_sel), .events(song_events),
+            .frames_per_tick(frames_per_tick), .length_ticks()
+        );
+    end
+    endgenerate
 
     // ------------------------------------------------------------------
     // 预取：始终持有"当前、下一个、再下一个"三个事件
@@ -109,25 +149,35 @@ module sequencer_core #(
     wire [7:0]  ev0_dur   = ev0[19:12];
     wire [6:0]  ev0_note  = ev0[11:5];
     wire [4:0]  ev0_vel   = ev0[4:0];
+    wire [15:0] ev1_start = ev1[35:20];
     wire [6:0]  ev1_note  = ev1[11:5];
 
     // ------------------------------------------------------------------
-    // 音高 -> 触摸键号（超出 12 键给 4'hF）
+    // 绝对音高 -> 音名槽位 / 八度档位
     // ------------------------------------------------------------------
-    wire [7:0] base_note8 = BASE_NOTE;
-    wire [7:0] key0_raw = {1'b0, ev0_note} - base_note8;
-    wire [7:0] key1_raw = {1'b0, ev1_note} - base_note8;
+    wire [3:0]        slot0, slot1;
+    wire signed [4:0] oct0, oct1;
+
+    note_map #(.BASE_NOTE(BASE_NOTE)) u_map0 (
+        .note(ev0_note), .slot(slot0), .octave(oct0)
+    );
+    note_map #(.BASE_NOTE(BASE_NOTE)) u_map1 (
+        .note(ev1_note), .slot(slot1), .octave(oct1)
+    );
+
+    // 填充字的起始 tick 是 0xFFFF；真实事件不会用到（总长限制在 0xFFFF 内）。
+    wire ev0_valid = (ev0_start != 16'hFFFF);
+    wire ev1_valid = (ev1_start != 16'hFFFF);
 
     always @* begin
-        next_key0 = (key0_raw < KEY_COUNT) ? key0_raw[3:0] : 4'hF;
-        next_key1 = (key1_raw < KEY_COUNT) ? key1_raw[3:0] : 4'hF;
-        if (song_end) begin
-            next_key0 = 4'hF;
-            next_key1 = 4'hF;
-        end else begin
-            ticks_to_next = (ev0_start > tick_pos) ? (ev0_start - tick_pos) : 16'd0;
-        end
-        if (song_end) ticks_to_next = 16'd0;
+        next_key0    = (ev0_valid && !song_end) ? slot0 : 4'hF;
+        next_key1    = (ev1_valid && !song_end) ? slot1 : 4'hF;
+        next_note0   = ev0_valid ? ev0_note : 7'd0;
+        next_note1   = ev1_valid ? ev1_note : 7'd0;
+        next_octave0 = ev0_valid ? oct0 : 5'sd0;
+        next_octave1 = ev1_valid ? oct1 : 5'sd0;
+        ticks_to_next = (!song_end && (ev0_start > tick_pos)) ?
+                        (ev0_start - tick_pos) : 16'd0;
     end
 
     // ------------------------------------------------------------------
@@ -155,6 +205,7 @@ module sequencer_core #(
             active_key <= 4'd0; active_end <= 16'd0;
             note_on_pulse <= 1'b0; note_off_pulse <= 1'b0;
             on_key <= 4'd0; off_key <= 4'd0; on_note <= 7'd0; on_vel <= 5'd0;
+            cur_note <= 7'd0; cur_octave <= 5'sd0;
             seq_gate <= 12'd0;
         end else begin
             note_on_pulse  <= 1'b0;
@@ -164,6 +215,7 @@ module sequencer_core #(
                 tick_pos <= 16'd0; tick_frac <= 16'd0; fetch_ptr <= 8'd0;
                 beat_pos <= 6'd0;
                 fetch_dirty <= 1'b1; song_end <= 1'b0; note_active <= 1'b0;
+                cur_note <= 7'd0; cur_octave <= 5'sd0;
                 seq_gate <= 12'd0;
             end else if (tick_roll) begin
                 tick_frac <= 16'd0;
@@ -179,13 +231,15 @@ module sequencer_core #(
                 end
 
                 if (advance) begin
-                    seq_gate[key0_raw[3:0]] <= 1'b1;
+                    seq_gate[slot0] <= 1'b1;
                     note_on_pulse <= 1'b1;
-                    on_key  <= key0_raw[3:0];
+                    on_key  <= slot0;
                     on_note <= ev0_note;
                     on_vel  <= ev0_vel;
+                    cur_note   <= ev0_note;
+                    cur_octave <= oct0;
                     note_active <= 1'b1;
-                    active_key  <= key0_raw[3:0];
+                    active_key  <= slot0;
                     active_end  <= new_tick + {8'd0, ev0_dur};
                     fetch_ptr   <= fetch_ptr + 8'd1;
                     fetch_dirty <= 1'b1;

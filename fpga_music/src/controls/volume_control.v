@@ -8,6 +8,8 @@ module volume_control #(
     input  wire       rst_n,
     input  wire       volume_up,   // 增大音量，单周期脉冲
     input  wire       volume_down, // 减小音量，单周期脉冲
+    input wire ext_set,
+    input wire [6:0] ext_value,
     output reg  [6:0] master_volume
 );
 
@@ -19,6 +21,8 @@ module volume_control #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             master_volume <= DEFAULT_VOLUME;
+        end else if (ext_set === 1'b1) begin
+            master_volume <= ext_value;
         end else begin
             case ({volume_up, volume_down})
                 2'b10: begin

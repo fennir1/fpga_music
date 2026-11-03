@@ -52,6 +52,8 @@ module audio_effects_v2 #(
     output wire [1:0]                   effect_mode,
 
     // Effect-type button (debounced, one-clock press_event pulse)
+    input wire ext_set, force_bypass,
+    input wire [1:0] ext_value,
     input  wire                         next_event,
 
     // Bypass button (debounced, one-clock press_event pulse)
@@ -129,6 +131,7 @@ module audio_effects_v2 #(
         .clk(clk),
         .rst_n(rst_n),
         .next_event(next_event),
+        .ext_set(ext_set), .ext_value(ext_value), .force_bypass(force_bypass),
         .bypass_toggle(bypass_toggle),
         .sample_en(sample_en_i),
         .wet_gain_q8(wet_gain_q8),

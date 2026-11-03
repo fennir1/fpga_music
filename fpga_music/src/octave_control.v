@@ -12,6 +12,8 @@ module octave_control #(
 )(
     input wire clk, rst_n,
     input wire up_event, down_event,
+    input wire ext_set,
+    input wire signed [3:0] ext_value,
     input wire [83:0] note_ids_in,
     output wire [83:0] note_ids_out,
     output reg signed [7:0] octave_offset,
@@ -34,7 +36,10 @@ module octave_control #(
             octave_changed <= 1'b0;
         end else begin
             octave_changed <= 1'b0;
-            case({up_event,down_event})
+            if (ext_set === 1'b1) begin
+                octave_offset <= {{4{ext_value[3]}},ext_value};
+                octave_changed <= 1'b1;
+            end else case({up_event,down_event})
                 2'b10: if($signed(octave_offset) < MAX_OCTAVE) begin
                     octave_offset <= octave_offset + 8'sd1;
                     octave_changed <= 1'b1;

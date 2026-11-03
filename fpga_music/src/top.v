@@ -20,6 +20,7 @@
 // 2026-10-25: sequential voice allocator replaces the long combinational chain.
 // ============================================================================
 module top #(
+    parameter integer BT_BAUD = 9600,
     parameter integer VOICE_COUNT = 32,       // power of two: 1/2/4/8/16/32
     parameter integer BASE_NOTE = 60,
     parameter integer FIXED_VELOCITY = 96,
@@ -29,6 +30,8 @@ module top #(
     parameter [13:0]  SLIDER_HIGH_CODE = 14'd1572,
     parameter integer SLIDER_REVERSE = 0
 )(
+    input wire bt_rx,
+    output wire bt_tx,
     input  wire sys_clk,
     input  wire key_reset_n, // AA13, active LOW. Not old active-high rst/F4.
     inout  wire mpr_scl,
@@ -97,7 +100,19 @@ module top #(
 
     wire [11:0] key_gate, key_on, key_off;
     wire key_event_valid;
-    wire [83:0] key_notes, key_velocities;
+    wire [83:0] key_notes, key_velocities, bt_key_notes;
+    wire t_set,v_set,o_set,f_set,b_set,m_set,l_set,key_modified;
+    wire [2:0] t_val; wire [6:0] v_val; wire signed [3:0] o_val;
+    wire [1:0] f_val,performance_mode; wire b_val,m_val,l_val,game_running;
+    reg bt_vibrato, test_mode, guide_enable;
+    always @(posedge sys_clk or negedge rst_n) begin
+        if(!rst_n) begin bt_vibrato<=0;test_mode<=0;guide_enable<=1;end
+        else begin
+            if(b_set) bt_vibrato<=b_val;
+            if(m_set) test_mode<=m_val;
+            if(l_set) guide_enable<=l_val;
+        end
+    end
     touch_note_mapper #(
         .BASE_NOTE(BASE_NOTE), .FIXED_VELOCITY(FIXED_VELOCITY)
     ) u_mapper (
@@ -152,9 +167,10 @@ module top #(
     ) u_octave_control (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
-        .up_event(octave_up_press),
-        .down_event(octave_down_press),
-        .note_ids_in(key_notes),
+        .up_event(octave_up_press && !game_running),
+        .down_event(octave_down_press && !game_running),
+        .note_ids_in(bt_key_notes),
+        .ext_set(o_set), .ext_value(o_val),
         .note_ids_out(octave_key_notes),
         .octave_offset(),
         .octave_changed(),
@@ -261,6 +277,49 @@ module top #(
         .fx_wet_position(expression_wet), .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe)
     );
+    wire [11:0] seq_gate,seq_on,seq_off,mix_gate,mix_on,final_gate,final_on;
+    wire [83:0] seq_notes,seq_vels,mix_notes,mix_vels,final_notes,final_vels;
+    wire mix_valid,final_valid,run,song_end; wire [3:0] song_sel;
+    wire [15:0] tick_pos;wire [5:0] beat_pos;
+    wire [7:0] remote_gate,remote_on,remote_off;
+    wire [55:0] remote_notes,remote_vels;
+    wire [11:0] guide_mask;wire [3:0] guide_next_key;
+    wire signed [15:0] drum_sample;wire drum_valid;
+    reg [11:0] final_gate_d;
+    always @(posedge sys_clk or negedge rst_n)
+        if(!rst_n) final_gate_d<=0;else final_gate_d<=final_gate;
+    bt_top #(.CLK_HZ(CLK_HZ),.BAUD(BT_BAUD),.BASE_NOTE(BASE_NOTE)) u_bt (
+        .clk(sys_clk),.rst_n(rst_n),.sample_ce(sample_ce),.bt_rx(bt_rx),.bt_tx(bt_tx),
+        .ext_song_sel(4'd0),.ext_auto_play(1'b0),.ext_restart(1'b0),
+        .physical_on(velocity_key_on & velocity_note_allowed),.effective_key_notes(octave_key_notes),.physical_velocities(velocity_key_values),
+        .test_mode(test_mode),.performance_mode(performance_mode),.game_running(game_running),
+        .guide_mask(guide_mask),.guide_next_key(guide_next_key),
+        .remote_gate(remote_gate),.remote_on(remote_on),.remote_off(remote_off),
+        .remote_notes(remote_notes),.remote_velocities(remote_vels),.drum_sample(drum_sample),.drum_valid(drum_valid),
+        .ext_on(final_on),.ext_off(final_gate_d & ~final_gate),.ext_notes(final_notes),.ext_vels(final_vels),
+        .seq_gate(seq_gate),.seq_on(seq_on),.seq_off(seq_off),.seq_notes(seq_notes),.seq_vels(seq_vels),
+        .song_sel(song_sel),.run(run),.tick_pos(tick_pos),.beat_pos(beat_pos),.song_end(song_end),
+        .key_notes(bt_key_notes),.key_table_modified(key_modified),
+        .t_set(t_set),.t_val(t_val),.v_set(v_set),.v_val(v_val),.o_set(o_set),.o_val(o_val),
+        .f_set(f_set),.f_val(f_val),.b_set(b_set),.b_val(b_val),.m_set(m_set),.m_val(m_val),.l_set(l_set),.l_val(l_val)
+    );
+    note_merge u_merge (
+        .clk(sys_clk),.rst_n(audio_rst_n),.auto_play(run && !game_running && performance_mode==0 && !test_mode),
+        .key_gate(velocity_key_gate & velocity_note_allowed),.key_on(velocity_key_on & velocity_note_allowed),
+        .key_notes(velocity_key_notes),.key_velocities(velocity_key_values),.key_event_valid(velocity_event_valid),
+        .seq_gate(seq_gate),.seq_on(seq_on),.seq_notes(seq_notes),.seq_vels(seq_vels),
+        .mix_gate(mix_gate),.mix_on(mix_on),.mix_notes(mix_notes),.mix_velocities(mix_vels),.mix_event_valid(mix_valid)
+    );
+    reg drum_mode_d;
+    always @(posedge sys_clk or negedge audio_rst_n) if(!audio_rst_n) drum_mode_d<=0;else drum_mode_d<=(performance_mode==2);
+    performance_router u_router (
+        .clk(sys_clk),.rst_n(audio_rst_n),.remote_select(performance_mode==1),
+        .original_valid(mix_valid || (drum_mode_d != (performance_mode==2))),
+        .original_gate(performance_mode==2 ? 12'd0 : mix_gate),.original_on(performance_mode==2 ? 12'd0 : mix_on),
+        .original_notes(mix_notes),.original_velocities(mix_vels),
+        .remote_gate(remote_gate),.remote_on(remote_on),.remote_off(remote_off),.remote_notes(remote_notes),.remote_velocities(remote_vels),
+        .event_valid(final_valid),.key_gate(final_gate),.key_on(final_on),.key_notes(final_notes),.key_velocities(final_vels),.event_overflow()
+    );
     wire [VOICE_COUNT-1:0] voice_gate, voice_trigger, voice_active;
     wire [VOICE_COUNT*7-1:0] voice_notes, voice_velocities;
     music_voice_allocator #(
@@ -269,13 +328,10 @@ module top #(
         .clk(sys_clk),
         .rst_n(audio_rst_n),
 
-        .event_valid(velocity_event_valid),
-        .key_gate(velocity_key_gate & velocity_note_allowed),
-        .key_on(velocity_key_on & velocity_note_allowed),
-        .key_notes(velocity_key_notes),
-        .key_velocities(velocity_key_values),
+        .event_valid(final_valid),
+        .key_gate(final_gate), .key_on(final_on), .key_notes(final_notes), .key_velocities(final_vels),
 
-        .env_active(voice_active),
+        .env_active(timbre_sel==7 && !test_mode ? guitar_active : voice_active),
         .voice_gate(voice_gate),
         .voice_trigger(voice_trigger),
         .voice_notes(voice_notes),
@@ -295,9 +351,9 @@ module top #(
         .button_in(button_timbre_s),
         .held(), .press_event(timbre_press), .release_event()
     );
-    timbre_control #(.DEFAULT_TIMBRE(3'd0)) u_timbre_control (
+    timbre_control #(.DEFAULT_TIMBRE(3'd0), .ENABLE_GUITAR(1)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
-        .timbre_press(timbre_press), .timbre_sel(timbre_sel)
+        .timbre_press(timbre_press), .ext_set(t_set), .ext_value(t_val), .timbre_sel(timbre_sel)
     );
 
     // The allocator outputs note IDs; the new poly engine expects phase steps.
@@ -336,12 +392,26 @@ module top #(
         .clk(sys_clk), .rst_n(audio_rst_n), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
         .freq_words(voice_freq_words_bent), .velocities(voice_velocities),
-        .timbre_sel(timbre_sel), .custom_brightness(expression_brightness),
+        .timbre_sel(test_mode ? 3'd6 : timbre_sel), .custom_brightness(expression_brightness),
         .voice_active(voice_active), .voice_busy(synth_voice_busy),
         .busy(synth_busy), .overrun(synth_overrun),
         .alignment_error(synth_alignment_error),
         .sample_out(mixed_sample), .sample_valid(mixed_valid),
         .voice_samples_debug(), .voice_valid_debug()
+    );
+    wire signed [15:0] guitar_sample, performance_sample;
+    wire guitar_valid, performance_valid;
+    wire [VOICE_COUNT-1:0] guitar_active;
+    guitar_engine #(.STRINGS(VOICE_COUNT)) u_guitar (
+        .clk(sys_clk),.rst_n(audio_rst_n && timbre_sel==7 && !test_mode),.sample_ce(sample_ce),
+        .voice_gate(voice_gate),.voice_trigger(voice_trigger),.voice_notes(voice_notes),.voice_velocities(voice_velocities),
+        .sample_out(guitar_sample),.sample_valid(guitar_valid),.string_active(guitar_active)
+    );
+    feature_audio_mix u_feature_audio (
+        .drum_mode(performance_mode==2),
+        .music_sample(timbre_sel==7 && !test_mode ? guitar_sample : mixed_sample),
+        .music_valid(timbre_sel==7 && !test_mode ? guitar_valid : mixed_valid),
+        .drum_sample(drum_sample),.drum_valid(drum_valid),.sample_out(performance_sample),.sample_valid(performance_valid)
     );
     wire vibrato_held;
     wire signed [15:0] vibrato_sample;
@@ -368,9 +438,9 @@ module top #(
     ) u_vibrato (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
-        .sample_in(mixed_sample),
-        .sample_in_valid(mixed_valid),
-        .vibrato_enable(vibrato_held),
+        .sample_in(performance_sample),
+        .sample_in_valid(performance_valid),
+        .vibrato_enable((vibrato_held || bt_vibrato) && !test_mode),
         .sample_in_ready(vibrato_ready),
         .sample_out(vibrato_sample),
         .sample_out_valid(vibrato_valid),
@@ -409,7 +479,8 @@ module top #(
         .rst_n(audio_rst_n),
         .volume_up(volume_up),
         .volume_down(volume_down),
-        .master_volume(master_volume)
+        .master_volume(master_volume),
+        .ext_set(v_set), .ext_value(v_val)
     );
 
     wire signed [15:0] fx_sample_l;
@@ -462,6 +533,7 @@ module top #(
         .fx_ready(fx_ready),
         .effect_mode(effect_mode),
         .next_event(fx_next_event),
+        .ext_set(f_set), .ext_value(f_val), .force_bypass(test_mode),
         .bypass_toggle(fx_bypass_event),
         .fx_wet_position(expression_wet),
         .fx_wet_valid(expression_wet_valid),
@@ -508,7 +580,23 @@ module top #(
     wire [23:0] rgb_color = sensor_error ? 24'h000800 :
         !sensor_ready ? 24'h000008 :
         (|key_gate) ? 24'h000808 : 24'h080000;
-    status_rgb u_rgb (.clk(sys_clk), .rst_n(rst_n), .grb(rgb_color), .pin(rgb_out));
+    // LED mapping follows actual effective key pitches, including customized tables.
+    reg [11:0] mapped_guide; integer led_key,seq_slot;
+    always @(*) begin
+        mapped_guide=0;
+        for(led_key=0;led_key<12;led_key=led_key+1)
+            for(seq_slot=0;seq_slot<12;seq_slot=seq_slot+1)
+                if(seq_gate[seq_slot] && seq_notes[seq_slot*7 +:7]==octave_key_notes[led_key*7 +:7]) mapped_guide[led_key]=1;
+    end
+    wire [311:0] led_frame;
+    led_guide u_guide (
+        .clk(sys_clk),.rst_n(rst_n),.auto_play(game_running || run),
+        .status_grb(!audio_rst_n ? rgb_color : 24'd0),.key_gate(key_gate),
+        .seq_gate(game_running ? guide_mask : (mapped_guide & {12{guide_enable && run && performance_mode==0}})),
+        .seq_vels({12{7'd96}}),.next_key0(game_running ? guide_next_key : 4'd15),.next_key1(4'd15),
+        .ticks_to_next(16'd100),.beat_pos(beat_pos),.frame(led_frame)
+    );
+    ws2812_chain u_rgb (.clk(sys_clk),.rst_n(rst_n),.frame(led_frame),.pin(rgb_out));
     music_status_report #(.CLK_HZ(CLK_HZ), .EXTENDED_DIAG(1)) u_report (
         .clk(sys_clk), .rst_n(rst_n),
         .ready(sensor_ready), .error(sensor_error),

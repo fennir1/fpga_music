@@ -60,11 +60,15 @@ module timbre_control #(
     input  wire       clk,
     input  wire       rst_n,
     input  wire       timbre_press,
+    input wire ext_set,
+    input wire [2:0] ext_value,
     output reg  [2:0] timbre_sel
 );
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             timbre_sel <= DEFAULT_TIMBRE;
+        end else if (ext_set === 1'b1) begin
+            timbre_sel <= ext_value;
         end else if (timbre_press) begin
             // 5 之后进 7（拨弦）还是回 0，看顶层有没有接拨弦引擎；
             // 6 是测试音色，不在循环里；意外停在 6/7 时下次按压回 0。

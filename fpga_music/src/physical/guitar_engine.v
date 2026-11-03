@@ -51,13 +51,13 @@ module guitar_engine #(
 
     reg [STRINGS-1:0] start_bus;        // 单拍起音脉冲（一次只有一根弦）
     reg [STRINGS-1:0] off_bus;          // 单拍松键脉冲
-    reg [2:0]         cur;              // 正在起音的弦
+    reg [$clog2(STRINGS)-1:0] cur;              // 正在起音的弦
     reg               busy;
     reg [6:0]         vel_cur;
     reg [STRINGS-1:0] gate_prev;
 
     // 优先级编码：取最低的置位（一次只服务一根弦）
-    reg [2:0] idx_sel;
+    reg [$clog2(STRINGS)-1:0] idx_sel;
     reg       idx_ok;
     integer   p, j;
     always @(*) begin
@@ -65,7 +65,7 @@ module guitar_engine #(
         idx_ok  = 1'b0;
         for (p = STRINGS - 1; p >= 0; p = p - 1) begin
             if (pending[p]) begin
-                idx_sel = p[2:0];
+                idx_sel = p;
                 idx_ok  = 1'b1;
             end
         end
@@ -138,28 +138,28 @@ module guitar_engine #(
     localparam integer WIN_LAST = 7;
 
     reg [3:0]  win;
-    reg signed [19:0] acc;
+    reg signed [21:0] acc;
     integer k;
 
     // 当前这一拍各弦的样本和（同一拍最多几根弦同时出样本）
-    reg signed [19:0] sum_now;
+    reg signed [21:0] sum_now;
     always @(*) begin
-        sum_now = 20'sd0;
+        sum_now = 22'sd0;
         for (k = 0; k < STRINGS; k = k + 1) begin
             if (str_valid[k])
-                sum_now = sum_now + {{4{str_sample[k][15]}}, str_sample[k]};
+                sum_now = sum_now + {{6{str_sample[k][15]}}, str_sample[k]};
         end
     end
 
-    wire signed [19:0] acc_shr = acc >>> MIX_SHIFT;
+    wire signed [21:0] acc_shr = acc >>> MIX_SHIFT;
     wire signed [15:0] acc_sat =
-        (acc_shr > 20'sd32767)  ? 16'sd32767  :
-        (acc_shr < -20'sd32768) ? -16'sd32768 : acc_shr[15:0];
+        (acc_shr > 22'sd32767)  ? 16'sd32767  :
+        (acc_shr < -22'sd32768) ? -16'sd32768 : acc_shr[15:0];
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             win          <= 4'd0;
-            acc          <= 20'sd0;
+            acc          <= 22'sd0;
             sample_out   <= 16'sd0;
             sample_valid <= 1'b0;
         end else begin
@@ -173,7 +173,7 @@ module guitar_engine #(
             end else if (win == WIN_LAST) begin
                 sample_out   <= acc_sat;    // 窗口结束，输出这一个样本
                 sample_valid <= 1'b1;
-                win          <= win;        // 停在这里等下一个 sample_ce
+                win          <= WIN_LAST + 1;        // 停在这里等下一个 sample_ce
             end
         end
     end

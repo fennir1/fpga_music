@@ -180,6 +180,18 @@ module timbre_presets (
         end
     endfunction
 
+    function [93:0] test_data;
+        input [4:0] address;
+        begin
+            test_data = {
+                21'd65536 + {1'b0, address, 15'd0}, // 1.0x .. 16.5x
+                16'd512,                            // 32 路总和 16384，留 6 dB 余量
+                25'd16777216,                       // 无自然衰减
+                {address, 27'd0}                    // 相位 0 .. 31/32 圈
+            };
+        end
+    endfunction
+
     always @* begin
         preset_valid = 1'd0;
         use_legacy_wave = 1'd0;
@@ -287,6 +299,24 @@ module timbre_presets (
                         partial_data[72:57] * {1'b0, custom_brightness};
                     partial_data[72:57] = brightness_product >> 7;
                 end
+            end
+
+            3'd6: begin
+                preset_valid = 1'd1;
+                use_legacy_wave = 1'd0;
+                partial_count = 6'd32;
+                attack_mul_q24 = 25'd16300000;
+                release_mul_q24 = 25'd16700000;
+                release_on_gate = 1'd1;
+                natural_stop_samples = 24'd0;
+                release_tail_samples = 24'd48000;
+                mix_gain_q15 = 16'd32768;
+                hammer_enable = 1'd0;
+                hammer_level_q15 = 16'd0;
+                hammer_attack_mul_q24 = 25'd0;
+                hammer_decay_mul_q24 = 25'd0;
+                hammer_length_samples = 24'd0;
+                partial_data = test_data(partial_index);
             end
 
             default: begin end
