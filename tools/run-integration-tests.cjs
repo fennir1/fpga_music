@@ -10,7 +10,7 @@ if(integration){
  const script=fs.readFileSync(path.join(root,'fpga_music/wip/bt/run_tb.sh'),'utf8').replace(/\\\r?\n/g,' ');
  for(const match of script.matchAll(/^run (\w+)\s+([^\n]+)/gm))tests.push({name:match[1],files:match[2].trim().split(/\s+/).map(f=>path.posix.normalize('fpga_music/wip/bt/'+f))});
  const featureFiles=fs.readdirSync(path.join(root,'fpga_music/src/features')).filter(f=>f.endsWith('.v')).map(f=>'fpga_music/src/features/'+f);
- for(const name of ['tb_features','tb_audio_router','tb_drum_audio','tb_tx_mux'])tests.push({name,files:['extensions/2026-11-02_game_remote_drums/tests/'+name+'.v',...featureFiles]});
+ for(const name of ['tb_features','tb_audio_router','tb_drum_audio','tb_tx_mux'])tests.push({name,files:[name==='tb_features' ? 'fpga_music/sim/tb_features_integrated.v' : 'extensions/2026-11-02_game_remote_drums/tests/'+name+'.v',...featureFiles]});
  tests.push({name:'tb_feature_report',files:['fpga_music/sim/tb_feature_report.v','fpga_music/src/features/feature_report.v']});
  tests.push({name:'tb_adc_priority',files:['fpga_music/sim/tb_adc_priority.v','fpga_music/src/adc/adc15_scan.v']});
  tests.push({name:'tb_bt_controls',files:['fpga_music/sim/tb_bt_controls.v','fpga_music/src/controls/volume_control.v','fpga_music/src/controls/timbre_control.v','fpga_music/src/octave_control.v','fpga_music/src/fx/effect_control_v2.v']});

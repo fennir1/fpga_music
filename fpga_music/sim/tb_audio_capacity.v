@@ -24,7 +24,7 @@ module tb_audio_capacity;
   repeat(5)@(negedge clk);rst_n=1;
   for(frame=0;frame<24;frame=frame+1)begin
    @(negedge clk);ce=1;trigger=(frame==0)?32'hffffffff:32'd0;
-   @(negedge clk);ce=0;trigger=0;repeat(1040)@(negedge clk);
+   @(negedge clk);ce=0;trigger=0;repeat(1039)@(negedge clk);
   end
   if(synth_count!=24 || guitar_count!=24)$fatal(1,"valid cadence synth=%0d guitar=%0d",synth_count,guitar_count);
   if(!synth_sound || !guitar_sound)$fatal(1,"silent source synth=%0d guitar=%0d active=%h guitar_active=%h",synth_sound,guitar_sound,active,guitar_active);
