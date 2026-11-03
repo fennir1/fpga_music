@@ -596,12 +596,25 @@ module top #(
             for(seq_slot=0;seq_slot<12;seq_slot=seq_slot+1)
                 if(seq_gate[seq_slot] && seq_notes[seq_slot*7 +:7]==octave_key_notes[led_key*7 +:7]) mapped_guide[led_key]=1;
     end
+    // Snapshot guide selection before color generation and serial-frame loading.
+    // This removes the game ROM -> pitch match -> LED color -> shift-register path.
+    reg led_auto_play;
+    reg [11:0] led_seq_gate;
+    reg [3:0] led_next_key;
+    always @(posedge sys_clk or negedge rst_n) begin
+        if(!rst_n) begin led_auto_play<=0;led_seq_gate<=0;led_next_key<=15;end
+        else begin
+            led_auto_play<=game_running || run;
+            led_seq_gate<=game_running ? guide_mask : (mapped_guide & {12{guide_enable && run && performance_mode==0}});
+            led_next_key<=game_running ? guide_next_key : 4'd15;
+        end
+    end
     wire [311:0] led_frame;
     led_guide u_guide (
-        .clk(sys_clk),.rst_n(rst_n),.auto_play(game_running || run),
+        .clk(sys_clk),.rst_n(rst_n),.auto_play(led_auto_play),
         .status_grb(!audio_rst_n ? rgb_color : 24'd0),.key_gate(key_gate),
-        .seq_gate(game_running ? guide_mask : (mapped_guide & {12{guide_enable && run && performance_mode==0}})),
-        .seq_vels({12{7'd96}}),.next_key0(game_running ? guide_next_key : 4'd15),.next_key1(4'd15),
+        .seq_gate(led_seq_gate),
+        .seq_vels({12{7'd96}}),.next_key0(led_next_key),.next_key1(4'd15),
         .ticks_to_next(16'd100),.beat_pos(beat_pos),.frame(led_frame)
     );
     ws2812_chain u_rgb (.clk(sys_clk),.rst_n(rst_n),.frame(led_frame),.pin(rgb_out));

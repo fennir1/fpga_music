@@ -19,6 +19,7 @@ if(integration){
  tests.push({name:'tb_audio_capacity',files:['fpga_music/sim/tb_audio_capacity.v','fpga_music/src/poly_voice_square.v','fpga_music/src/instrument_voice_shared.v','fpga_music/src/timbre_presets.v','fpga_music/src/sine_rom.v','fpga_music/src/adsr_envelope.v','fpga_music/src/physical/guitar_engine.v','fpga_music/src/physical/ks_string.v','fpga_music/src/physical/note_to_delay.v']});
 }
 if(!integration){
+ tests.push({name:'tb_hdmi_serializer_reset',files:['fpga_music/sim/tb_hdmi_serializer_reset.v','fpga_music/src/hdmi/vendor/dvi_tx_tmds_phy.v']});
  tests.push({name:'tb_ks_string',files:['fpga_music/sim/tb_ks_string.v','fpga_music/src/physical/ks_string.v']});
  tests.push({name:'tb_guitar_engine',files:['fpga_music/sim/tb_guitar_engine.v','fpga_music/src/physical/guitar_engine.v','fpga_music/src/physical/ks_string.v','fpga_music/src/physical/note_to_delay.v']});
  tests.push({name:'tb_display',files:['fpga_music/sim/tb_hdmi_display.sv','fpga_music/sim/fixtures/scope_demo_source.v','fpga_music/sim/fixtures/scope_sine_rom.v','fpga_music/sim/fixtures/pcm_delay32.v',...fs.readdirSync(path.join(root,'fpga_music/src/hdmi')).filter(f=>f.endsWith('.v')).map(f=>'fpga_music/src/hdmi/'+f)]});

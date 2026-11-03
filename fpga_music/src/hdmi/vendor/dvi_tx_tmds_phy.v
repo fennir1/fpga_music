@@ -7,16 +7,16 @@ module dvi_tx_tmds_phy(
 	output	[1 : 0]		tmds_lane
 );
 	
-	// Async assert, four-stage release on falling PIXEL-clock edges.
-	// With the current zero-phase PLL outputs (FCLK = 5 * PCLK), each
-	// falling PCLK edge is also a falling FCLK edge in the ideal clock model.
-	// Keep reset flops out of the 256.25MHz fabric clock domain. Physical
-	// OSER10 reset recovery/removal must still be checked after place & route.
+	// Async assert; four-stage release on falling SERIAL-clock edges.
+	// Use the same fast clock network as OSER10: the pixel network's skew
+	// consumed the half-cycle reset recovery budget at 256.25MHz.
+	// Falling-edge release also separates it from rising PCLK edges.
+	// Keep OSER10 RESET recovery/removal fully constrained at place & route.
 	(* syn_preserve = 1 *) reg [3:0] reset_pipe;
 	
 	wire dq_tmds;
 	
-	always@(negedge pixel_clock or posedge reset)begin
+	always@(negedge ddr_bit_clock or posedge reset)begin
 		if(reset)reset_pipe <= 4'b1111;
 		else reset_pipe <= {reset_pipe[2:0],1'b0};
 	end

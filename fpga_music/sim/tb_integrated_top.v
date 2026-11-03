@@ -73,6 +73,8 @@ module tb_integrated_top;
         if(!dut.u_bt.u_features.drum_active[1])$fatal(1,"physical drum pad must ignore invalid melodic range");
         release dut.velocity_key_on;release dut.velocity_note_allowed;
         send("XA");send("XG,0,0");if(!dut.game_running)$fatal(1,"game start");
+        repeat(4)@(negedge clk);
+        if(!dut.led_auto_play || dut.led_seq_gate!==dut.guide_mask || dut.led_next_key!==dut.guide_next_key)$fatal(1,"registered game LED guide");
         send("SB,2,500");if(!saw_err)$fatal(1,"download must be blocked during game");
         send("XQ");repeat(30000)@(negedge clk);if(!saw_game)$fatal(1,"game snapshot");send("XA");
         if(!saw_ko)$fatal(1,"release report");

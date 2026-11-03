@@ -1,4 +1,6 @@
 set here [file dirname [info script]]
+# Make relative invocations absolute before cd, without rewriting Windows paths.
+if {[file pathtype $here] ne "absolute"} {set here "[pwd]/$here"}
 set root [file dirname [file dirname $here]]
 cd $root
 create_project -name music_bt -dir "$here/build" -pn GW5AST-LV138PG484AC1/I0 -device_version B -force
