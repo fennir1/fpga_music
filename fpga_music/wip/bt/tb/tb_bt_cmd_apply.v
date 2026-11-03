@@ -56,9 +56,16 @@ module tb_bt_cmd_apply;
     wire [23:0] reply_n0;
     reg         reply_ack = 1'b0;
 
+    // 下载会话忙（由 bt_song_writer 报），拉高期间所有控制命令回 ERR,3
+    reg         blocked_cmd = 1'b0;
+    // 音序器曲终标志：本模块只在它上升沿停一次表
+    reg         song_end = 1'b0;
+
     bt_cmd_apply dut (
         .clk        (clk),
         .rst_n      (rst_n),
+        .blocked_cmd(blocked_cmd),
+        .song_end   (song_end),
         .cmd_valid  (cmd_valid),
         .cmd_code   (cmd_code),
         .a0         (a0),
@@ -329,16 +336,67 @@ module tb_bt_cmd_apply;
         expect_reply(M_OK, 24'd0, "S,8 after download -> OK");
         chk(seen_restart && song_sel === 4'd8 && run === 1'b1, "S,8 selects slot 8");
 
+        // 4、5 是复杂曲（多声部播放器），和 0-3 一样属于内置曲目
+        clear_seen();
+        send(C_S, 3'd1, 4, 0, 1'b1);
+        expect_reply(M_OK, 24'd0, "S,4 -> OK");
+        chk(seen_restart && song_sel === 4'd4 && run === 1'b1,
+            "S,4 selects complex song 4");
+
+        clear_seen();
         send(C_S, 3'd1, 5, 0, 1'b1);
-        expect_reply(M_ERR, E_RANGE, "S,5 -> ERR,1");
+        expect_reply(M_OK, 24'd0, "S,5 -> OK");
+        chk(seen_restart && song_sel === 4'd5 && run === 1'b1,
+            "S,5 selects complex song 5");
+
+        // 6、7 既不是内置曲也不是下载槽，必须仍然报越界
+        clear_seen();
+        send(C_S, 3'd1, 6, 0, 1'b1);
+        expect_reply(M_ERR, E_RANGE, "S,6 -> ERR,1");
+        chk(!seen_restart && song_sel === 4'd5, "S,6 rejected leaves song alone");
+
+        send(C_S, 3'd1, 7, 0, 1'b1);
+        expect_reply(M_ERR, E_RANGE, "S,7 -> ERR,1");
 
         // X 停表 + 打一拍 restart：不 restart 的话
         // 音序器正在响的音 seq_gate 会一直挂着，声音停不下来
         clear_seen();
         send(C_X, 3'd0, 0, 0, 1'b1);
         expect_reply(M_OK, 24'd0, "X -> OK");
-        chk(seen_restart && run === 1'b0 && song_sel === 4'd8,
+        chk(seen_restart && run === 1'b0 && song_sel === 4'd5,
             "X stops and releases sounding notes");
+
+        // ==============================================================
+        // 4b. 曲终自动停 / 下载忙拒绝
+        // ==============================================================
+        clear_seen();
+        send(C_S, 3'd1, 0, 0, 1'b1);
+        expect_reply(M_OK, 24'd0, "S,0 -> OK");
+        chk(run === 1'b1, "S,0 starts playback");
+
+        // 曲终上升沿停一次表
+        song_end = 1'b1;
+        repeat (4) @(posedge clk);
+        chk(run === 1'b0, "song_end rise stops playback");
+
+        // 曲终之后 song_end 会一直挂着高，直到下一次 restart 才清。
+        // 这期间选下一首必须照常起播：按电平判的话，新播放器刚提交完
+        // tick 0 那一批就被重新按停，曲子停在第一拍不动。
+        clear_seen();
+        send(C_S, 3'd1, 4, 0, 1'b1);
+        expect_reply(M_OK, 24'd0, "S,4 while song_end high -> OK");
+        repeat (8) @(posedge clk);
+        chk(run === 1'b1, "song_end held high must not re-stop the next song");
+        song_end = 1'b0;
+        repeat (2) @(posedge clk);
+
+        // 下载会话忙：控制命令一律 ERR,3，且不许改播放状态
+        blocked_cmd = 1'b1;
+        clear_seen();
+        send(C_S, 3'd1, 1, 0, 1'b1);
+        expect_reply(M_ERR, E_STATE, "S,1 while blocked -> ERR,3");
+        chk(!seen_restart && song_sel === 4'd4, "blocked command leaves song alone");
+        blocked_cmd = 1'b0;
 
         // ==============================================================
         // 5. 键位表

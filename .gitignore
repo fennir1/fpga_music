@@ -13,6 +13,10 @@ fpga_music/sim/*.raw
 fpga_music/sim/*.wav
 fpga_music/sim/*.vcd
 fpga_music/sim/*.ppm
+# 多声部播放器 TB 的事件记录，由 tools/check_poly_*.py 现场比对
+fpga_music/sim/poly_seq_song*.txt
+fpga_music/sim/poly_chain_song*.txt
+fpga_music/sim/poly_bt_song*.txt
 
 # ---- video_v 仿真产物（源码要上传，波形/可执行不要）----
 video_v/sim/*.vvp
@@ -32,3 +36,7 @@ hdmi_view/build/
 # ---- fpga_music 整机综合产物（run_syn.tcl 要上传，工程目录不要）----
 fpga_music/synth/prj/
 fpga_music/synth/*.log
+
+# ---- 回归脚本和 integration.tcl 的临时输出 ----
+build/
+fpga_music/synth/build/

@@ -59,7 +59,9 @@ run tb_bt_note_monitor    tb/tb_bt_note_monitor.v    bt_note_monitor.v
 run tb_bt_status_snapshot tb/tb_bt_status_snapshot.v bt_status_snapshot.v
 
 # 控制命令分发 + 上行消息仲裁
-run tb_bt_cmd_apply tb/tb_bt_cmd_apply.v bt_cmd_apply.v
+# bt_cmd_apply 测的是 src/ 里那份定稿模块（整合工程用的就是它），
+# 不是 wip/bt 下这份早期副本 —— 两份的端口和 S,n 取值范围已经不一样了
+run tb_bt_cmd_apply tb/tb_bt_cmd_apply.v ../../src/bt/bt_cmd_apply.v
 run tb_bt_up_arb    tb/tb_bt_up_arb.v    bt_up_arb.v
 
 # 整块端到端：串口波形进，串口波形出。编译要把整条链都带上，

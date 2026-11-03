@@ -303,10 +303,24 @@ module top #(
         .t_set(t_set),.t_val(t_val),.v_set(v_set),.v_val(v_val),.o_set(o_set),.o_val(o_val),
         .f_set(f_set),.f_val(f_val),.b_set(b_set),.b_val(b_val),.m_set(m_set),.m_val(m_val),.l_set(l_set),.l_val(l_val)
     );
+    // 复杂曲（曲目号 4、5）自动演奏与实体手弹互斥。
+    // note_merge 的规则是"手指按住的键优先"，对单旋律够用，但复杂曲里同一个
+    // 槽位随时可能换音，手指一按就会把自动音顶掉，松手又交还回去，听起来
+    // 是断的。第一版直接把触摸那一路在复杂曲播放期间屏蔽掉：
+    //   - gate/on 掩成 0，merge 里只剩音序器一路；
+    //   - key_event_valid 也掩掉，免得每 2 ms 的触摸批次在音序器批次旁边
+    //     多打一次 event_valid，占掉 allocator 唯一的待处理槽。
+    // run 落下（停止、曲终、切到别的曲目）就恢复手弹。屏蔽期间按下的键
+    // 松开再按才有声，不会卡音。
+    wire poly_playing = ((song_sel == 4'd4) || (song_sel == 4'd5)) && run;
+    wire [11:0] merge_key_gate  = velocity_key_gate & velocity_note_allowed & {12{~poly_playing}};
+    wire [11:0] merge_key_on    = velocity_key_on   & velocity_note_allowed & {12{~poly_playing}};
+    wire        merge_key_valid = velocity_event_valid & ~poly_playing;
+
     note_merge u_merge (
         .clk(sys_clk),.rst_n(audio_rst_n),.auto_play(run && !game_running && performance_mode==0 && !test_mode),
-        .key_gate(velocity_key_gate & velocity_note_allowed),.key_on(velocity_key_on & velocity_note_allowed),
-        .key_notes(velocity_key_notes),.key_velocities(velocity_key_values),.key_event_valid(velocity_event_valid),
+        .key_gate(merge_key_gate),.key_on(merge_key_on),
+        .key_notes(velocity_key_notes),.key_velocities(velocity_key_values),.key_event_valid(merge_key_valid),
         .seq_gate(seq_gate),.seq_on(seq_on),.seq_notes(seq_notes),.seq_vels(seq_vels),
         .mix_gate(mix_gate),.mix_on(mix_on),.mix_notes(mix_notes),.mix_velocities(mix_vels),.mix_event_valid(mix_valid)
     );

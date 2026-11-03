@@ -237,30 +237,80 @@ module bt_top #(
     // ==================================================================
     // 音序器：曲库换成带下载槽的版本
     // ==================================================================
-    // 注意：这里必须用 wip/sequencer/sequencer_core.v（带 USE_BT_RAM 和下载写口），
-    // 不是 src/sequencer 里那份。两个同名模块不能同时进综合文件表。
+    // 注意：这里必须用 src/sequencer/sequencer_core.v（带 USE_BT_RAM 和下载写口），
+    // 不是别处同名但只有内置 ROM 的那份。两个同名模块不能同时进综合文件表。
+    wire        core_run = run_w && !game_running && performance_mode==0 && !test_mode;
+    wire [11:0] core_gate, core_on, core_off;
+    wire [83:0] core_notes, core_vels;
+    wire [15:0] core_tick;
+    wire [5:0]  core_beat;
+    wire        core_end;
+
+    // 曲目号 4、5 的 [1:0] 正好是 2'b00、2'b01，直接当 poly ROM 的槽号用，
+    // 不需要再减一次。0-3 和下载槽 8 仍然走下面那个旧播放器。
+    wire poly_sel = (song_sel_w == 4'd4) || (song_sel_w == 4'd5);
+
     sequencer_core #(.BASE_NOTE(BASE_NOTE), .USE_BT_RAM(1)) u_seq (
         .clk(clk), .rst_n(rst_n),
         .sample_ce(sample_ce),
         .song_sel(song_sel_w),
-        .run(run_w && !game_running && performance_mode==0 && !test_mode),
+        .run(core_run && !poly_sel),
         .restart(restart_w),
         .loop_en(1'b0),                 // 协议里没有循环命令，先关掉
         .dl_wr_en(wr_en), .dl_wr_addr(wr_addr), .dl_wr_data(wr_data),
         .dl_valid(dl_valid), .dl_events(dl_events),
         .dl_fpt(dl_fpt), .dl_length(dl_length),
-        .seq_gate(seq_gate), .seq_on(seq_on), .seq_off(seq_off),
-        .seq_notes(seq_notes), .seq_vels(seq_vels),
-        .tick_pos(tick_pos), .beat_pos(beat_pos),
+        .seq_gate(core_gate), .seq_on(core_on), .seq_off(core_off),
+        .seq_notes(core_notes), .seq_vels(core_vels),
+        .tick_pos(core_tick), .beat_pos(core_beat),
         .ticks_to_next(), .next_key0(), .next_key1(),
         .next_note0(), .next_note1(),
         .next_octave0(), .next_octave1(),
         .cur_note(), .cur_octave(),
-        .note_active(), .song_end(song_end)
+        .note_active(), .song_end(core_end)
     );
 
+    // ==================================================================
+    // 复杂曲：多声部播放器（song_sel 4 / 5）
+    // ==================================================================
+    wire [11:0] poly_gate, poly_on, poly_off;
+    wire [83:0] poly_notes, poly_vels;
+    wire [11:0] poly_guide_mask;
+    wire [15:0] poly_tick;
+    wire [5:0]  poly_beat;
+    wire [15:0] poly_ticks_to_next;
+    wire [3:0]  poly_next_key0, poly_next_key1;
+    wire [15:0] poly_active_count;
+    wire        poly_end;
+
+    poly_sequencer u_poly (
+        .clk(clk), .rst_n(rst_n), .sample_ce(sample_ce),
+        .song_sel(song_sel_w[1:0]),
+        .run(core_run && poly_sel),
+        .restart(restart_w),
+        .loop_en(1'b0),
+        .seq_gate(poly_gate), .seq_on(poly_on), .seq_off(poly_off),
+        .seq_notes(poly_notes), .seq_vels(poly_vels),
+        .guide_mask(poly_guide_mask),
+        .tick_pos(poly_tick), .beat_pos(poly_beat),
+        .ticks_to_next(poly_ticks_to_next),
+        .next_key0(poly_next_key0), .next_key1(poly_next_key1),
+        .active_count(poly_active_count), .song_end(poly_end)
+    );
+
+    // 两路输出同形，按曲目号二选一。切曲时 restart 会同时打到两边，
+    // 被切掉的那一路当场把 gate 清掉，所以不会留下没人管的响音。
+    assign seq_gate  = poly_sel ? poly_gate  : core_gate;
+    assign seq_on    = poly_sel ? poly_on    : core_on;
+    assign seq_off   = poly_sel ? poly_off   : core_off;
+    assign seq_notes = poly_sel ? poly_notes : core_notes;
+    assign seq_vels  = poly_sel ? poly_vels  : core_vels;
+    assign tick_pos  = poly_sel ? poly_tick  : core_tick;
+    assign beat_pos  = poly_sel ? poly_beat  : core_beat;
+    assign song_end  = poly_sel ? poly_end   : core_end;
+
     assign song_sel = song_sel_w;
-    assign run      = run_w && !game_running && performance_mode==0 && !test_mode;
+    assign run      = core_run;
 
     // ==================================================================
     // 演奏回显：触摸键那一路 + 音序器输出，合起来上报

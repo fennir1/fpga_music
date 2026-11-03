@@ -128,8 +128,16 @@ module bt_cmd_apply (
     // ------------------------------------------------------------------
     reg [3:0] ext_song_d;
     reg       ext_run_d;
+    reg       song_end_d;
     wire      ext_song_chg = (ext_song_sel != ext_song_d);
     wire      ext_run_chg  = (ext_auto_play != ext_run_d);
+
+    // 曲终自动停必须按边沿判，不能按电平。
+    // 曲终之后 song_end 会一直挂着高，直到下一次 restart 才清。如果按电平，
+    // 用户在这期间选下一首（S,n 或本地换曲）会被这条判断在下一拍重新按停：
+    // 新播放器刚把 tick 0 的音提交完，run 又被拉低，曲子就停在第一拍不动了。
+    // 只在 song_end 上升的那一拍停一次，语义也更准："这首放完了就停"。
+    wire song_end_rise = (song_end === 1'b1) && (song_end_d !== 1'b1);
 
     // 参数个数是否是 1（T/V/O/F/B/M/L/S 都是单参数命令）
     wire one_arg = (arg_cnt == 3'd1);
@@ -142,8 +150,9 @@ module bt_cmd_apply (
     wire b_ok = one_arg && (a0 >= 16'sd0)   && (a0 <= 16'sd1);
     wire m_ok = one_arg && (a0 >= 16'sd0)   && (a0 <= 16'sd1);
     wire l_ok = one_arg && (a0 >= 16'sd0)   && (a0 <= 16'sd1);
-    // S,n：0-3 是内置曲目，8 是下载槽
-    wire s_builtin = one_arg && (a0 >= 16'sd0) && (a0 <= 16'sd3);
+    // S,n：0-5 是内置曲目（0-3 简单曲走旧播放器，4-5 复杂曲走多声部播放器），
+    // 8 是下载槽
+    wire s_builtin = one_arg && (a0 >= 16'sd0) && (a0 <= 16'sd5);
     wire s_download= one_arg && (a0 == 16'sd8);
     // KEY,idx,pitch
     wire key_ok = (arg_cnt == 3'd2) && (a0 >= 16'sd0) && (a0 <= 16'sd11) &&
@@ -156,6 +165,7 @@ module bt_cmd_apply (
             restart   <= 1'b0;
             ext_song_d<= 4'd0;
             ext_run_d <= 1'b0;
+            song_end_d<= 1'b0;
             kt_wr_en  <= 1'b0;
             kt_idx    <= 4'd0;
             kt_pitch  <= 7'd0;
@@ -179,10 +189,11 @@ module bt_cmd_apply (
             // 回包被取走。放在命令处理之前，同一拍新产生的回包能盖掉这条清零
             if (reply_ack) reply_pend <= 1'b0;
 
-            if (song_end === 1'b1) run <= 0;
+            if (song_end_rise) run <= 0;
             // 本地按键采样
             ext_song_d <= ext_song_sel;
             ext_run_d  <= ext_auto_play;
+            song_end_d <= (song_end === 1'b1);
 
             // ==========================================================
             // 行超长：整行作废，只回错误码

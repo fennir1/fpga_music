@@ -84,6 +84,8 @@
   "fpga_music/src/physical/note_to_delay.v",
   "fpga_music/src/sequencer/note_map.v",
   "fpga_music/src/sequencer/note_merge.v",
+  "fpga_music/src/sequencer/poly_sequencer.v",
+  "fpga_music/src/sequencer/poly_song_rom.v",
   "fpga_music/src/sequencer/sequencer_core.v",
   "fpga_music/src/sequencer/song_control.v",
   "fpga_music/src/sequencer/song_rom.v",

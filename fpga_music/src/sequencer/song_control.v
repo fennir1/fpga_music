@@ -24,7 +24,7 @@ module song_control #(
     parameter integer DEBOUNCE_CYCLES = 250000, // 5 ms @ 50 MHz
     parameter integer HOLD_CYCLES     = 75000000, // 1.5 s @ 50 MHz
     parameter         PRESSED_LEVEL   = 1'b1,
-    parameter integer SONG_COUNT      = 4,
+    parameter integer SONG_COUNT      = 6,     // 0-3 简单曲，4-5 复杂曲
     parameter         AUTO_PLAY_AT_RESET = 1'b0
 )(
     input  wire       clk,
@@ -89,8 +89,8 @@ module song_control #(
     initial begin
         if (HOLD_CYCLES < 1 || DEBOUNCE_CYCLES < 1)
             $fatal(1, "HOLD_CYCLES/DEBOUNCE_CYCLES must be at least 1");
-        if (SONG_COUNT < 1 || SONG_COUNT > 4)
-            $fatal(1, "SONG_COUNT must be 1..4");
+        if (SONG_COUNT < 1 || SONG_COUNT > 6)
+            $fatal(1, "SONG_COUNT must be 1..6");
     end
 `endif
 endmodule
