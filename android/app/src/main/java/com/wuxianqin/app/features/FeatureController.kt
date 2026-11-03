@@ -120,8 +120,8 @@ class FeatureController(private val transport: FeatureTransport, private val sco
         mutable.update { it.copy(mode=0,busy=false,game=null) }
     }
     fun dispose() {
-        if(disposed) return
         // Socket close + board watchdog is the fallback if XA cannot be delivered.
-        fail("扩展连接已关闭");ticker.cancel();worker.cancel()
+        if(!disposed) fail("扩展连接已关闭")
+        ticker.cancel();worker.cancel()
     }
 }
