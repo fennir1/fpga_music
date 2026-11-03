@@ -135,21 +135,33 @@ module guitar_engine #(
     end
 
     // ---------------------------------------------------------------- 混音
-    localparam integer WIN_LAST = 7;
+    localparam integer MIX_LEVELS = $clog2(STRINGS);
+    localparam integer WIN_LAST = 7 + MIX_LEVELS;
 
     reg [3:0]  win;
     reg signed [21:0] acc;
     integer k;
 
-    // 当前这一拍各弦的样本和（同一拍最多几根弦同时出样本）
-    reg signed [21:0] sum_now;
-    always @(*) begin
-        sum_now = 22'sd0;
-        for (k = 0; k < STRINGS; k = k + 1) begin
-            if (str_valid[k])
-                sum_now = sum_now + {{6{str_sample[k][15]}}, str_sample[k]};
+    // Balanced registered tree: a 32-string serial adder chain cannot meet
+    // 50 MHz. Zero leaves without a sample, so each string contributes once.
+    wire signed [21:0] mix_tree [1:2*STRINGS];
+    genvar leaf,level,node;
+    generate
+        for(leaf=0;leaf<STRINGS;leaf=leaf+1) begin:g_mix_leaf
+            assign mix_tree[STRINGS+leaf]=str_valid[leaf] ?
+                {{6{str_sample[leaf][15]}},str_sample[leaf]} : 22'sd0;
         end
-    end
+        for(level=0;level<MIX_LEVELS;level=level+1) begin:g_mix_level
+            for(node=(STRINGS>>(level+1));node<(STRINGS>>level);node=node+1) begin:g_mix_node
+                reg signed [21:0] value;
+                always @(posedge clk or negedge rst_n)
+                    if(!rst_n)value<=0;
+                    else value<=mix_tree[2*node]+mix_tree[2*node+1];
+                assign mix_tree[node]=value;
+            end
+        end
+    endgenerate
+    wire signed [21:0] sum_now=mix_tree[1];
 
     wire signed [21:0] acc_shr = acc >>> MIX_SHIFT;
     wire signed [15:0] acc_sat =
