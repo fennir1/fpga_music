@@ -42,21 +42,22 @@ module adc15_scan #(
     reg [11:0] pending;
     reg priority_found;
     reg [3:0] priority_choice;
-    integer n,candidate;
+    integer n;
+    reg [3:0] priority_low,priority_high;
+    wire [11:0] priority_requests = pending | key_on;
+    wire [11:0] priority_above = priority_requests & (12'hfff << priority_cursor);
     assign pending_debug=pending;
     assign active_channel=selected;
     always @(*) begin
-        priority_found=0;
-        priority_choice=0;
-        candidate=0;
-        for(n=0;n<12;n=n+1) begin
-            candidate=priority_cursor+n;
-            if(candidate>=12) candidate=candidate-12;
-            if(!priority_found && (pending[candidate] || key_on[candidate])) begin
-                priority_found=1;
-                priority_choice=candidate;
-            end
+        priority_low=0; priority_high=0;
+        // Two fixed priority encoders avoid 12 variable-index additions,
+        // comparisons and a dependent mux chain on the pending-register path.
+        for(n=11;n>=0;n=n-1) begin
+            if(priority_requests[n]) priority_low=n;
+            if(priority_above[n]) priority_high=n;
         end
+        priority_found=|priority_requests;
+        priority_choice=(|priority_above) ? priority_high : priority_low;
     end
     wire pick_priority=PRIORITY_ENABLE && priority_allowed && priority_found;
     wire [3:0] background_choice=(SLIDER_DECIMATE && bg_channel==12) ?

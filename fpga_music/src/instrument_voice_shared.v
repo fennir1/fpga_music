@@ -307,6 +307,7 @@ module instrument_voice_shared #(parameter integer VOICES_PER_ENGINE=4) (
             3'd3: timbre_trim = 17'sd32768;
             3'd4: timbre_trim = 17'sd16280;
             3'd5: timbre_trim = 17'sd22093;
+            3'd6: timbre_trim = 17'sd32768;
             default: timbre_trim = 17'sd0;
         endcase
     end

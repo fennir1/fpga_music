@@ -315,7 +315,7 @@ module top #(
     performance_router u_router (
         .clk(sys_clk),.rst_n(audio_rst_n),.remote_select(performance_mode==1),
         .original_valid(mix_valid || (drum_mode_d != (performance_mode==2))),
-        .original_gate(performance_mode==2 ? 12'd0 : mix_gate),.original_on(performance_mode==2 ? 12'd0 : mix_on),
+        .original_gate(performance_mode==2 ? 12'd0 : mix_gate),.original_on(performance_mode==2 ? 12'd0 : (drum_mode_d ? mix_gate : mix_on)),
         .original_notes(mix_notes),.original_velocities(mix_vels),
         .remote_gate(remote_gate),.remote_on(remote_on),.remote_off(remote_off),.remote_notes(remote_notes),.remote_velocities(remote_vels),
         .event_valid(final_valid),.key_gate(final_gate),.key_on(final_on),.key_notes(final_notes),.key_velocities(final_vels),.event_overflow()

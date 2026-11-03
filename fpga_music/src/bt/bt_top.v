@@ -259,7 +259,7 @@ module bt_top #(
     );
 
     assign song_sel = song_sel_w;
-    assign run      = run_w;
+    assign run      = run_w && !game_running && performance_mode==0 && !test_mode;
 
     // ==================================================================
     // 演奏回显：触摸键那一路 + 音序器输出，合起来上报

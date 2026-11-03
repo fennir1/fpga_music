@@ -73,12 +73,12 @@ module effect_control_v2 (
     // A type press while bypassed only updates selected_mode; it must not
     // bring the wet path up.  A bypass press requests either dry or the
     // selected effect.
-    wire [1:0] request_now =
-        (force_bypass === 1'b1) ? 2'd0 :
+    wire [1:0] desired_request =
         (ext_set === 1'b1) ? ext_value :
         bypass_toggle ? (bypass_next ? 2'd0 : sel_next) :
         next_event    ? (bypass      ? 2'd0 : sel_next) :
                         requested_mode;
+    wire [1:0] request_now = (force_bypass === 1'b1) ? 2'd0 : desired_request;
 
     wire       pending_now = (request_now != effect_mode);
 
@@ -102,7 +102,7 @@ module effect_control_v2 (
             else if (bypass_toggle) bypass <= bypass_next;
 
             if (next_event || bypass_toggle || ext_set === 1'b1)
-                requested_mode <= request_now;
+                requested_mode <= desired_request;
 
             // Only commit when the wet path has reached silence, so the old
             // effect cannot jump into the new one.
