@@ -13,17 +13,17 @@ module lcd03_panel #(parameter integer CLK_HZ=50000000,SPI_HALF_CYCLES=4)(
  reg [15:0] y0,y1;
  always @*if(boot)begin y0=0;y1=319;end else case(region)
   0:begin y0=0;y1=110;end 1:begin y0=111;y1=143;end
-  2:begin y0=144;y1=174;end 3:begin y0=175;y1=204;end
-  4:begin y0=205;y1=250;end 5:begin y0=251;y1=281;end
-  default:begin y0=282;y1=319;end
+  2:begin y0=144;y1=169;end 3:begin y0=170;y1=194;end
+  4:begin y0=195;y1=235;end 5:begin y0=236;y1=283;end
+  default:begin y0=284;y1=319;end
  endcase
  function dirty;input [2:0] n;input [79:0] p,q;
  begin case(n)
-  0:dirty=p[24:0]!=q[24:0];1:dirty=p[36:25]!=q[36:25];
+  0:dirty=p[24:18]!=q[24:18] || p[70]!=q[70] || p[78]!=q[78];1:dirty=p[36:25]!=q[36:25];
   2:dirty=(p[39:37]!=q[39:37]) || p[66]!=q[66];
   3:dirty=(p[47:40]!=q[47:40]) || p[67]!=q[67];
   4:dirty=(p[56:48]!=q[56:48]) || p[68]!=q[68];
-  5:dirty=p[57]!=q[57] || p[69]!=q[69];
+  5:dirty=p[57]!=q[57] || p[69]!=q[69] || p[77:71]!=q[77:71];
   default:dirty=p[65:58]!=q[65:58];
  endcase end endfunction
  reg [2:0] pixel_wait;reg [15:0] rgb_q;
