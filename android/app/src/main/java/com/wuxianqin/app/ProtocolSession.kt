@@ -57,14 +57,14 @@ class ProtocolSession(
         song.validate()
         try {
             request(Command.of("SB", song.events.size, song.fpt))
-            val result = request(Command.of("SE"), (song.events.size * 10L + timeoutMs)) {
+            val result = request(Command.of("SE"), (song.events.size * 60L + timeoutMs)) {
                 song.events.forEachIndexed { index, event ->
                     synchronized(lock) { check(!closed) { "下载连接已关闭" } }
                     val command = Command.of("E", event.start, event.duration, event.pitch, event.velocity)
                     onLog("→ ${command.encode().trimEnd()}")
                     transport.writeLine(command.encode())
                     progress(index + 1)
-                    delay(4) // E has no ACK. Pace the board; the pending SE collector catches ERR.
+                    delay((command.encode().length * 10000L / 9600L) + 5) // E has no ACK. 9600 baud pacing. Pace the board; the pending SE collector catches ERR.
                     synchronized(lock) { pending?.second }?.let { if (it.isCompleted) it.await() }
                 }
             } as Message.Done

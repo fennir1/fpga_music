@@ -17,6 +17,9 @@ class SimulatedTransport(parent: CoroutineScope) : LineTransport {
     private var tick = 0
     private var playback: Job? = null
     private var ms = 0
+    private var mode=0
+    private var gameRunning=false
+    private val remote=mutableMapOf<Int,Int>()
     init {
         scope.launch { while (isActive) { delay(500); emit("STATE,${if(running) 1 else 0},$song,$tick") } }
     }
@@ -27,8 +30,23 @@ class SimulatedTransport(parent: CoroutineScope) : LineTransport {
         val args = parts.drop(1).map { it.toInt() }.toIntArray()
         val command = try { Command.of(parts[0], *args) } catch (_: IllegalArgumentException) { emit("ERR,1"); return }
         when (command.name) {
+            "XM" -> { if(gameRunning) emit("XERR,2") else { mode=args[0];emit("XOK") } }
+            "XA" -> { remote.values.forEach { emit("KO,$it,$ms") };remote.clear();mode=0;gameRunning=false;emit("XOK") }
+            "XP" -> emit("XOK")
+            "XN" -> {
+                if(mode!=1) emit("XERR,2") else {
+                    ms=(ms+30)%16777216
+                    remote.remove(args[0])?.let { emit("KO,$it,$ms") }
+                    if(args[2]>0) { remote[args[0]]=args[1];emit("K,${args[1]},${args[2] shr 2},$ms") }
+                    emit("XOK")
+                }
+            }
+            "XD" -> emit(if(mode==2) "XOK" else "XERR,2")
+            "XG" -> { if(mode!=0) emit("XERR,2") else { gameRunning=true;emit("XOK") } }
+            "XS" -> { gameRunning=false;emit("XOK") }
+            "XQ" -> emit("XGS,${if(gameRunning)1 else 0},0,0,60,62,48,0,0,0,0,3")
             "PING" -> emit("PONG")
-            "VER" -> emit("VER,SIMULATOR-0.2")
+            "VER" -> emit("VER,M1-SIM")
             "KEY" -> { keys[args[0]] = args[1]; emit("OK") }
             "KEY?" -> emit("KEYS," + keys.joinToString(","))
             "SB" -> { valid = false; expected = args[0]; fpt = args[1]; events.clear(); emit("RDY") }

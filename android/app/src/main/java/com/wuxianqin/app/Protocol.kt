@@ -4,6 +4,9 @@ package com.wuxianqin.app
 data class Command private constructor(val name: String, val args: List<Int>) {
     fun encode(): String = (listOf(name) + args.map(Int::toString)).joinToString(",") + "\n"
     fun accepts(message: Message): Boolean = when (name) {
+        "XM", "XG", "XS", "XN", "XD", "XP", "XA" -> message is Message.Extension &&
+            (message.reply is com.wuxianqin.app.features.FeatureProtocol.Reply.Ok || message.reply is com.wuxianqin.app.features.FeatureProtocol.Reply.Error)
+        "XQ" -> message is Message.Extension && (message.reply is com.wuxianqin.app.features.FeatureProtocol.Reply.Game || message.reply is com.wuxianqin.app.features.FeatureProtocol.Reply.Error)
         "PING" -> message == Message.Pong
         "VER" -> message is Message.Version
         "KEY?" -> message is Message.Keys
@@ -13,6 +16,17 @@ data class Command private constructor(val name: String, val args: List<Int>) {
     }
     companion object {
         fun of(name: String, vararg args: Int): Command {
+            if (name in setOf("XM","XG","XS","XN","XD","XP","XA","XQ")) {
+                val valid = when(name) {
+                    "XM" -> args.size==1 && args[0] in 0..2
+                    "XG" -> args.size==2 && args[0] in 0..3 && args[1] in 0..1
+                    "XN" -> args.size==3 && args[0] in 0..7 && args[1] in 0..127 && args[2] in 0..127
+                    "XD" -> args.size==2 && args[0] in 0..2 && args[1] in 1..127
+                    else -> args.isEmpty()
+                }
+                require(valid) { "扩展命令参数错误" }
+                return Command(name,args.toList())
+            }
             if (name in setOf("KEY", "KEY?", "SB", "E", "SE", "SA")) {
                 val valid = when (name) {
                     "KEY" -> args.size == 2 && args[0] in 0..11 && args[1] in 0..127
@@ -42,6 +56,7 @@ data class Command private constructor(val name: String, val args: List<Int>) {
 }
 
 sealed interface Message {
+    data class Extension(val raw: String, val reply: com.wuxianqin.app.features.FeatureProtocol.Reply) : Message
     data object Ok : Message
     data object Pong : Message
     data object Ready : Message
@@ -58,6 +73,7 @@ object Protocol {
     fun parse(raw: String): Message? {
         val line = raw.replace("\r", "").removeSuffix("\n")
         if (line.isEmpty() || line.length > 63 || line.any { it.code !in 32..126 }) return null
+        com.wuxianqin.app.features.FeatureProtocol.parse(line)?.let { return Message.Extension(line,it) }
         val p = line.split(',')
         fun num(i: Int, range: IntRange): Int? = p.getOrNull(i)
             ?.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }

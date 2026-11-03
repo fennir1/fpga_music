@@ -1,5 +1,7 @@
 package com.wuxianqin.app
 
+import com.wuxianqin.app.features.FeatureController
+import com.wuxianqin.app.features.FeatureTransport
 import android.annotation.SuppressLint
 import android.app.Application
 import android.bluetooth.BluetoothManager
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.update
 data class PairedDevice(val name: String, val address: String)
 enum class Link { DISCONNECTED, CONNECTING, CHECKING, READY }
 data class AppState(
+    val features: FeatureController? = null,
     val scenes: List<SavedScene> = emptyList(),
     val sceneStatus: String = "",
     val sceneApplying: Boolean = false,
@@ -54,6 +57,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val adapter get() = getApplication<Application>().getSystemService(BluetoothManager::class.java)?.adapter
     private var transport: LineTransport? = null
     private var session: ProtocolSession? = null
+    private var featureController: FeatureController? = null
+    private var extensionsAvailable=false
     private var connecting: Job? = null
     private var generation = 0
     private val repeat = RepeatPlayback()
@@ -127,6 +132,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         protocol.execute(Command.of("PING"))
         mutable.update { it.copy(diagnosis=it.diagnosis.copy(ping=CheckResult.PASSED,version=CheckResult.RUNNING,detail="已收到 PONG，正在读取固件版本")) }
         protocol.execute(Command.of("VER"))
+        extensionsAvailable = state.value.version?.startsWith("M1") == true
+        if(extensionsAvailable) attachFeatures(protocol)
         mutable.update { it.copy(diagnosis=it.diagnosis.copy(version=CheckResult.PASSED,
             detail=if(it.demo) "模拟握手通过；真实接线、固件和发声仍待验证" else "协议握手通过；声音、灯光等功能仍需逐项验证")) }
     }
@@ -257,6 +264,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun attachFeatures(protocol: ProtocolSession) {
+        val controller=FeatureController(object: FeatureTransport {
+            override suspend fun exchange(asciiLine: String): String {
+                val parts=asciiLine.trim().split(',')
+                if(parts[0]=="XM" || parts[0]=="XG") {
+                    stopRepeat()
+                    protocol.execute(Command.of("X"))
+                    protocol.execute(Command.of("M",0))
+                    mutable.update { it.copy(confirmed=it.confirmed+("M" to 0)) }
+                }
+                val reply=protocol.execute(Command.of(parts[0], *parts.drop(1).map(String::toInt).toIntArray()))
+                return (reply as Message.Extension).raw
+            }
+            override fun close() { protocol.close("演奏会话已关闭，请重新连接") }
+        },viewModelScope)
+        featureController=controller
+        mutable.update { it.copy(features=controller) }
+    }
+    fun leavePerformance() { featureController?.leavePerformance() }
+    private fun detachFeatures() {
+        val old=featureController;featureController=null
+        mutable.update { it.copy(features=null) }
+        old?.dispose()
+    }
     private fun attach(wire: LineTransport, token: Int): ProtocolSession {
         val protocol = ProtocolSession(wire, viewModelScope,
             onMessage = { message ->
@@ -285,6 +316,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
             },
             onClosed = { reason -> if(token==generation) {
+                detachFeatures()
                 log("连接关闭：$reason")
                 mutable.update { it.copy(diagnosis=it.diagnosis.failed(reason)) }
                 if (state.value.recording) stopRecording()
@@ -351,7 +383,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val token=generation
         mutable.update { it.copy(busy=true) }
         viewModelScope.launch {
-            try { action(protocol) }
+            try { featureController?.leaveAndWait(); action(protocol) }
             catch(e:Exception) { if(token==generation) notice(e.message ?: "操作失败") }
             finally { if(token==generation) mutable.update { it.copy(busy=false) } }
         }
@@ -433,6 +465,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         mutable.update { it.copy(busy = true, notice = "正在发送…") }
         viewModelScope.launch {
             try {
+                featureController?.leaveAndWait()
                 val result = current.execute(command)
                 if (token == generation) mutable.update {
                     it.copy(confirmed = if (value != null && name !in setOf("S")) it.confirmed + (name to value) else it.confirmed,
@@ -458,6 +491,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if(state.value.recording) stopRecording()
         stopRepeat()
         generation++ // Fence callbacks and in-flight commands from the previous connection.
+        detachFeatures()
         session?.close()
         session = null
         runCatching { transport?.close() }

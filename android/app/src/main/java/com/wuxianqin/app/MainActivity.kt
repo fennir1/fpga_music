@@ -57,6 +57,7 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle,state.demo) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) vm.leavePerformance()
             if (event == Lifecycle.Event.ON_RESUME) {
                 permitted = hasPermission()
                 if (!state.demo) { if (permitted) vm.refreshDevices() else vm.disconnect("请授予附近设备权限") }
@@ -73,9 +74,9 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
     Scaffold(
         bottomBar = {
             NavigationBar {
-                listOf("连接", "遥控", "曲谱", "键位", "录音").forEachIndexed { index, title ->
-                    NavigationBarItem(selected = page == index, onClick = { page = index },
-                        icon = { Text(listOf("◉","♫","≡","♯","●")[index]) }, label = { Text(title) })
+                listOf("连接", "遥控", "曲谱", "键位", "录音", "演奏").forEachIndexed { index, title ->
+                    NavigationBarItem(selected = page == index, onClick = { if(page==5 && index!=5) vm.leavePerformance(); page = index },
+                        icon = { Text(listOf("◉","♫","≡","♯","●","▦")[index]) }, label = { Text(title) })
                 }
             }
         }
@@ -152,6 +153,11 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
                 2 -> SongPage(state,vm)
                 3 -> KeyPage(state,vm)
                 4 -> RecordingPage(state,vm)
+                5 -> {
+                    val features=state.features
+                    if(features!=null && state.link==Link.READY) com.wuxianqin.app.features.FeaturePages(features)
+                    else Panel("演奏") { Text("连接新版整机固件后，可使用手机琴键、鼓垫和跟弹游戏。旧测试固件仍可在连接页检查链路。") }
+                }
             }
             Spacer(Modifier.height(8.dp))
         }
