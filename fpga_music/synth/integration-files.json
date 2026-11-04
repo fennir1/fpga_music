@@ -13,6 +13,8 @@
   "fpga_music/src/music_voice_allocator.v",
   "fpga_music/src/controls/timbre_control.v",
   "fpga_music/src/controls/volume_control.v",
+  "fpga_music/src/test_mode/test_mode_control.v",
+  "fpga_music/src/test_mode/test_mode_policy.v",
   "fpga_music/src/note_to_freq_word.v",
   "fpga_music/src/bend_freq_word.v",
   "fpga_music/src/poly_voice_square.v",
@@ -89,6 +91,6 @@
   "fpga_music/src/sequencer/sequencer_core.v",
   "fpga_music/src/sequencer/song_control.v",
   "fpga_music/src/sequencer/song_rom.v",
-  "fpga_music/src/led/led_guide.v",
-  "fpga_music/src/led/ws2812_chain.v"
+  "fpga_music/src/led/music_argb_ws2812.v",
+  "fpga_music/src/led/music_note_strip.v"
 ]

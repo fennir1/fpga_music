@@ -3,7 +3,9 @@
 - 日期：2026-10-28
 - 目标：满足官方“现场验证要求”——测试模式下输出多路不同频率音频，频谱可观测 32 个独立谱峰。
 - 对应条目：现场验证（必答）+ 拓展1 第②分支“单音加法合成分量 ≥32 路”。
-- 状态：**RTL 已完成并验证；顶层接线未做**（top.v 归你，我不动）。
+- 状态：**已完成并接线（2026-11-04 更新）**。入口/策略已移到 `fpga_music/src/test_mode/`：
+  `test_mode_control.v`（组合键 + 蓝牙 `M` 命令）和 `test_mode_policy.v`（强制音色/旁路/关颤音/冻结/关自动演奏/吉他）。
+  现行用法和接线以 `fpga_music/src/test_mode/README.md` 为准；本文保留为设计说明和历史记录。
 
 ---
 
@@ -19,6 +21,11 @@
 | `sim/tb_test_mode_control.v` | 新 testbench | 自检通过 |
 
 > ⚠️ `instrument_voice_shared.v` 是你正在优化的文件。我只加了这一行 trim，其他没碰。如果你重构 trim 表，请保证 `timbre_sel == 3'd6` 时增益非零（单位增益 32768）。
+
+> **2026-11-04 核对**：当前 `feat/poly-autoplay` 上 `3'd6`、`test_data()` 和 trim 都在，
+> 测试模式可用；但上表第 1 行的钢琴第 32 分音在 7d7b43d 被回退，a92b7c5 未恢复，
+> 所以 `3'd3` 现在仍是 `partial_count=31`。这只影响常规钢琴，不影响测试模式的 32 峰。
+> 需要时按上表补回 `piano_data(5'd31)` 和 `partial_count=32`。
 
 ---
 
@@ -136,6 +143,7 @@ cd src && iverilog -g2005 -s top -o top.vvp -f sources.f
 | 弯音 / 滑杆 | 弯音值置 0 |
 | 颤音深度 | `vibrato_disable` 已提供 |
 | 效果器湿度 | `fx_bypass` 已提供 |
+| 八度移调 | `octave_disable` 强制归零（高八度会让高分音超过 0.45·Fs） |
 | 音序器 / 自动演奏 | 停止 |
 | 8 声部 / 和弦模式 | 不影响 |
 
@@ -145,10 +153,11 @@ cd src && iverilog -g2005 -s top -o top.vvp -f sources.f
 
 ## 7. 仍未做
 
-- [ ] 顶层 6 根线 + `sources.f`
+- [x] 顶层接线（2026-11-04 完成，`sources.f` 已废弃，改接 `integration-files.json` / `integration.tcl`）
 - [ ] 上板实测频谱（需要频谱仪或电脑声卡）
 - [ ] 可选：RGB / UART 指示测试模式
-- [ ] 工作区改动尚未提交（`timbre_presets.v`、`instrument_voice_shared.v`、新模块、TB）
+- [ ] 工作区改动尚未提交（`top.v`、新模块、TB、构建清单；另有 LED 改动混在工作区）
+- [ ] 钢琴第 32 分音回归（见第 1 节 2026-11-04 核对；不影响测试模式）
 
 ---
 

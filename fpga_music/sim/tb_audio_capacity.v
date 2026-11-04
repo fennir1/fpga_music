@@ -15,6 +15,10 @@ module tb_audio_capacity;
   .sample_out(guitar_sample),.sample_valid(guitar_valid),.string_active(guitar_active));
  integer synth_count=0,guitar_count=0,frame;
  reg synth_sound=0,guitar_sound=0;
+ initial begin
+  $dumpfile("build/tb_audio_capacity.vcd");
+  $dumpvars(0,tb_audio_capacity);
+ end
  always @(posedge clk)if(rst_n)begin
   if(valid)begin synth_count=synth_count+1;if(sample!=0)synth_sound=1;end
   if(guitar_valid)begin guitar_count=guitar_count+1;if(guitar_sample!=0)guitar_sound=1;end

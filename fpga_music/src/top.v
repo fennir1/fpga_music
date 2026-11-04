@@ -104,12 +104,17 @@ module top #(
     wire t_set,v_set,o_set,f_set,b_set,m_set,l_set,key_modified;
     wire [2:0] t_val; wire [6:0] v_val; wire signed [3:0] o_val;
     wire [1:0] f_val,performance_mode; wire b_val,m_val,l_val,game_running;
-    reg bt_vibrato, test_mode, guide_enable;
+    reg bt_vibrato, guide_enable;
+    // 测试模式：入口在 test_mode_control，强制策略在 test_mode_policy。
+    wire test_mode;
+    wire timbre_held;
+    wire [2:0] timbre_sel_engine;
+    wire test_fx_bypass, test_vibrato_disable, test_freeze;
+    wire test_octave_disable, test_autoplay_disable, test_guitar_disable;
     always @(posedge sys_clk or negedge rst_n) begin
-        if(!rst_n) begin bt_vibrato<=0;test_mode<=0;guide_enable<=1;end
+        if(!rst_n) begin bt_vibrato<=0;guide_enable<=1;end
         else begin
             if(b_set) bt_vibrato<=b_val;
-            if(m_set) test_mode<=m_val;
             if(l_set) guide_enable<=l_val;
         end
     end
@@ -167,10 +172,12 @@ module top #(
     ) u_octave_control (
         .clk(sys_clk),
         .rst_n(audio_rst_n),
-        .up_event(octave_up_press && !game_running),
-        .down_event(octave_down_press && !game_running),
+        .up_event(octave_up_press && !game_running && !test_octave_disable),
+        .down_event(octave_down_press && !game_running && !test_octave_disable),
         .note_ids_in(bt_key_notes),
-        .ext_set(o_set), .ext_value(o_val),
+        // 测试模式强制八度归零，避免高分音超过 0.45*Fs 被引擎关掉。
+        .ext_set(o_set | test_octave_disable),
+        .ext_value(test_octave_disable ? 4'sd0 : o_val),
         .note_ids_out(octave_key_notes),
         .octave_offset(),
         .octave_changed(),
@@ -269,7 +276,7 @@ module top #(
     slider_controls #(
         .CLK_HZ(CLK_HZ), .BRIGHTNESS_DEFAULT(CUSTOM_BRIGHTNESS)
     ) u_slider_controls (
-        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(1'b0),
+        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(test_freeze),
         .timbre_pos(adc_slider_position[0 +:7]), .timbre_valid(adc_slider_valid[0]),
         .bend_pos(adc_slider_position[7 +:7]), .bend_valid(adc_slider_valid[1]),
         .wet_pos(adc_slider_position[14 +:7]), .wet_valid(adc_slider_valid[2]),
@@ -318,7 +325,7 @@ module top #(
     wire        merge_key_valid = velocity_event_valid & ~poly_playing;
 
     note_merge u_merge (
-        .clk(sys_clk),.rst_n(audio_rst_n),.auto_play(run && !game_running && performance_mode==0 && !test_mode),
+        .clk(sys_clk),.rst_n(audio_rst_n),.auto_play(run && !game_running && performance_mode==0 && !test_autoplay_disable),
         .key_gate(merge_key_gate),.key_on(merge_key_on),
         .key_notes(velocity_key_notes),.key_velocities(velocity_key_values),.key_event_valid(merge_key_valid),
         .seq_gate(seq_gate),.seq_on(seq_on),.seq_notes(seq_notes),.seq_vels(seq_vels),
@@ -363,7 +370,7 @@ module top #(
     ) u_timbre_button (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .button_in(button_timbre_s),
-        .held(), .press_event(timbre_press), .release_event()
+        .held(timbre_held), .press_event(timbre_press), .release_event()
     );
     timbre_control #(.DEFAULT_TIMBRE(3'd0), .ENABLE_GUITAR(1)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
@@ -406,7 +413,7 @@ module top #(
         .clk(sys_clk), .rst_n(audio_rst_n && performance_mode!=2), .sample_ce(sample_ce),
         .note_gate(voice_gate), .note_trigger(voice_trigger),
         .freq_words(voice_freq_words_bent), .velocities(voice_velocities),
-        .timbre_sel(test_mode ? 3'd6 : timbre_sel), .custom_brightness(expression_brightness),
+        .timbre_sel(timbre_sel_engine), .custom_brightness(expression_brightness),
         .voice_active(voice_active), .voice_busy(synth_voice_busy),
         .busy(synth_busy), .overrun(synth_overrun),
         .alignment_error(synth_alignment_error),
@@ -417,7 +424,7 @@ module top #(
     wire guitar_valid, performance_valid;
     wire [7:0] guitar_active,guitar_gate,guitar_trigger;
     wire [55:0] guitar_notes,guitar_velocities;
-    wire guitar_rst_n=audio_rst_n && timbre_sel==7 && !test_mode && performance_mode!=2;
+    wire guitar_rst_n=audio_rst_n && timbre_sel==7 && !test_guitar_disable && performance_mode!=2;
     music_voice_allocator #(.VOICE_COUNT(8)) u_guitar_allocator (
         .clk(sys_clk),.rst_n(guitar_rst_n),.event_valid(final_valid),
         .key_gate(final_gate),.key_on(final_on),.key_notes(final_notes),.key_velocities(final_vels),
@@ -431,8 +438,8 @@ module top #(
     );
     feature_audio_mix u_feature_audio (
         .drum_mode(performance_mode==2),
-        .music_sample(timbre_sel==7 && !test_mode ? guitar_sample : mixed_sample),
-        .music_valid(timbre_sel==7 && !test_mode ? guitar_valid : mixed_valid),
+        .music_sample(timbre_sel==7 && !test_guitar_disable ? guitar_sample : mixed_sample),
+        .music_valid(timbre_sel==7 && !test_guitar_disable ? guitar_valid : mixed_valid),
         .drum_sample(drum_sample),.drum_valid(drum_valid),.sample_out(performance_sample),.sample_valid(performance_valid)
     );
     wire vibrato_held;
@@ -453,6 +460,32 @@ module top #(
         .release_event()
     );
 
+    // 测试模式入口：组合键（T18+U21 长按）与蓝牙 M 命令统一在这里锁存。
+    // 用 rst_n 而不是 audio_rst_n：M,1 可能在传感器 ready 之前就到达。
+    test_mode_control #(
+        .HOLD_CYCLES(CLK_HZ * 3 / 2) // 1.5 s
+    ) u_test_mode (
+        .clk(sys_clk), .rst_n(rst_n),
+        .timbre_held(timbre_held), .vibrato_held(vibrato_held),
+        .key_entry_enable(!game_running && performance_mode==0),
+        .bt_set(m_set), .bt_value(m_val),
+        .test_mode(test_mode)
+    );
+
+    // 测试模式下所有会改变频谱的强制信号集中在这里。
+    test_mode_policy #(
+        .TEST_TIMBRE(3'd6)
+    ) u_test_mode_policy (
+        .test_mode(test_mode), .timbre_sel_in(timbre_sel),
+        .timbre_sel_out(timbre_sel_engine),
+        .fx_bypass(test_fx_bypass),
+        .vibrato_disable(test_vibrato_disable),
+        .freeze(test_freeze),
+        .octave_disable(test_octave_disable),
+        .autoplay_disable(test_autoplay_disable),
+        .guitar_disable(test_guitar_disable)
+    );
+
     audio_vibrato #(
         .SAMPLE_RATE(48000),
         .VIBRATO_RATE_MILLIHZ(6000), // 速度：6Hz
@@ -462,7 +495,7 @@ module top #(
         .rst_n(audio_rst_n),
         .sample_in(performance_sample),
         .sample_in_valid(performance_valid),
-        .vibrato_enable((vibrato_held || bt_vibrato) && !test_mode),
+        .vibrato_enable((vibrato_held || bt_vibrato) && !test_vibrato_disable),
         .sample_in_ready(vibrato_ready),
         .sample_out(vibrato_sample),
         .sample_out_valid(vibrato_valid),
@@ -555,7 +588,7 @@ module top #(
         .fx_ready(fx_ready),
         .effect_mode(effect_mode),
         .next_event(fx_next_event),
-        .ext_set(f_set), .ext_value(f_val), .force_bypass(test_mode),
+        .ext_set(f_set), .ext_value(f_val), .force_bypass(test_fx_bypass),
         .bypass_toggle(fx_bypass_event),
         .fx_wet_position(expression_wet),
         .fx_wet_valid(expression_wet_valid),
@@ -612,26 +645,19 @@ module top #(
     end
     // Snapshot guide selection before color generation and serial-frame loading.
     // This removes the game ROM -> pitch match -> LED color -> shift-register path.
-    reg led_auto_play;
     reg [11:0] led_seq_gate;
-    reg [3:0] led_next_key;
     always @(posedge sys_clk or negedge rst_n) begin
-        if(!rst_n) begin led_auto_play<=0;led_seq_gate<=0;led_next_key<=15;end
-        else begin
-            led_auto_play<=game_running || run;
-            led_seq_gate<=game_running ? guide_mask : (mapped_guide & {12{guide_enable && run && performance_mode==0}});
-            led_next_key<=game_running ? guide_next_key : 4'd15;
-        end
+        if(!rst_n) led_seq_gate<=0;
+        else led_seq_gate<=game_running ? guide_mask : (mapped_guide & {12{guide_enable && run && performance_mode==0}});
     end
-    wire [311:0] led_frame;
-    led_guide u_guide (
-        .clk(sys_clk),.rst_n(rst_n),.auto_play(led_auto_play),
-        .status_grb(!audio_rst_n ? rgb_color : 24'd0),.key_gate(key_gate),
-        .seq_gate(led_seq_gate),
-        .seq_vels({12{7'd96}}),.next_key0(led_next_key),.next_key1(4'd15),
-        .ticks_to_next(16'd100),.beat_pos(beat_pos),.frame(led_frame)
+    // 有谱面/游戏指引时灯带点"该按的键"（蓝），否则点"手按住的键"（绿）。
+    // 键号到灯带像素的蛇形映射在 music_note_strip 的 PIX_MAP 里。
+    wire led_guide_mode = game_running || (run && guide_enable && performance_mode==0);
+    music_note_strip u_guide (
+        .clk(sys_clk),.rst_n(rst_n),.guide_mode(led_guide_mode),
+        .live_keys(key_gate),.guide_keys(led_seq_gate),
+        .status_grb(rgb_color),.pin(rgb_out)
     );
-    ws2812_chain u_rgb (.clk(sys_clk),.rst_n(rst_n),.frame(led_frame),.pin(rgb_out));
     music_status_report #(.CLK_HZ(CLK_HZ), .EXTENDED_DIAG(1)) u_report (
         .clk(sys_clk), .rst_n(rst_n),
         .ready(sensor_ready), .error(sensor_error),

@@ -1,6 +1,6 @@
 # 2026 嵌赛 FPGA 赛道 · 冲刺任务清单
 
-- 更新时间：2026-10-29（main = cd61871；功能审计仍为 10-28）
+- 更新时间：2026-11-04（测试模式接线完成；其余功能审计仍为 10-28）
 - 作品提交：2026-11-04
 - 选题：**选题二 基于 FPGA 的实时多音色合成电子乐器引擎**（官方指南 p.13–14）
 - 仓库：`C:\Users\gzgz5\projects\fpga_music`
@@ -35,7 +35,7 @@
 | 9 | LED 曲目指引 | 未开始 | — |
 | 10 | 蓝牙 + App | 未开始 | — |
 | 11 | 外壳 | 队友负责 | — |
-| 12 | 测试模式 | RTL 完成，top 未接 | a23e46c：`controls/test_mode_control.v` + TB PASS；`sources.f` 还没加该文件，top 的 6 根线未接 |
+| 12 | 测试模式 | 完成 | 2026-11-04：入口/策略集中到 `src/test_mode/`，top 已接；组合键 T18+U21 长按 1.5 s 或蓝牙 `M,1` 进入；`tb_test_mode_control`/`tb_test_mode_policy`/`tb_integrated_top` PASS |
 
 ## 2. 官方基础要求（不在 12 项清单里，但不过就丢基础分）
 
@@ -68,7 +68,7 @@
 - `fpga_music/src/top.v` 里 `VOICE_COUNT` 默认仍是 **32**，上板必须改成 **4**（或改默认值）。
 - `滑杆传感器/slider_test_top.v` 依赖的 `slider_report` 从未提交，该文件目前编译不过；接滑杆前先补或删。
 - 滑杆与压力共用同一套 ADC 后端（`TLVDS_IBUF_ADC` + `ADCLRC`，GPIO 对 E13/E14），**不能同时接两路，必须先定分时/模拟 mux 方案**。
-- 测试模式文件 `controls/test_mode_control.v` 尚未加入 `sources.f`。
+- 测试模式文件已移到 `src/test_mode/`，并加入 `integration-files.json` / `integration.tcl`（`sources.f` 已废弃）。
 - 2026-10-29 新增未提交内容：超声波氛围钟声 `src/ambient/`、`sim/tb_distance_trigger.v`、`sim/tb_ambient_voice.v`、`sim/raw_to_wav.ps1`、`docs/ambient_handoff.md`；`sources.f`、`.gitignore` 和本文件已改，均未提交。钟声不占 4 声部，只差引脚 `.cst` 和 top 例化。
 
 ## 5. 任务清单
@@ -80,8 +80,10 @@
 - [x] **P0-1a 测试模式 RTL**（已完成，a23e46c）
   - 32 个互不相同频率的测试音色、钢琴补到 32 分音、组合键长按 1.5 s 切换；
   - `tb_test_mode_control` PASS，整机 Icarus 编译通过。
-- [ ] **P0-1b 测试模式顶层接线**（队友，0.5 小时）
-  - 按 `docs/test_mode_handoff.md` 第 2 节接 6 根线；`sources.f` 加 `controls/test_mode_control.v`；
+- [x] **P0-1b 测试模式顶层接线**（2026-11-04 完成）
+  - 入口/策略集中到 `src/test_mode/`：`test_mode_control.v` + `test_mode_policy.v`；
+  - top 已接 `freeze`、强制音色、旁路、关颤音、八度归零、关自动演奏/吉他；
+  - `tb_test_mode_control` / `tb_test_mode_policy` / `tb_integrated_top` PASS；
   - 验收：T18 + U21 长按进入，频谱 32 个峰（等 50 ms 再测）。
 - [ ] **P0-2 延迟实测**（0.5 天）
   - 调试 GPIO：触摸事件翻转 → 示波器同时看 `HP_DIN`/喇叭；
@@ -98,8 +100,12 @@
 
 ### P1 —— 便宜且直接加分
 
-- [x] **P1-1 钢琴第 32 个分音**（已完成）
-  - `timbre_presets.v` 第 31 槽补 20 次谐波，`partial_count=32`；吞吐量 124 → 128。
+- [ ] **P1-1 钢琴第 32 个分音**（回归，待补）
+  - a23e46c 曾补第 31 槽（20 次谐波）并把 `partial_count` 改为 32；7d7b43d 整包更新时回退，
+    a92b7c5 恢复测试音色时只恢复了 `3'd6`/`test_data()`，钢琴仍是 31 分音。
+  - 测试模式 6 号音色本身有 32 分音，现场 32 峰验收不受影响；常规钢琴吞吐量仍是 124。
+  - 补法：`piano_data` 加 `5'd31: ...{21'd1310720, 16'd1500, 25'd16766860, 32'h3A5C9E1B}`，
+    `3'd3` 的 `partial_count` 改回 `6'd32`，再跑 `tb_timbre32` 和整机 PnR 看 slack。
 - [ ] **P1-2 弯音 / 滑音 + 颤音深度**（0.5–1 天，依赖 P0-3）
   - 弯音：改变 `freq_word` 偏移（±2 半音）；颤音深度运行时可调。
 - [ ] **P1-3 音符事件音序器**（1 天）
@@ -159,7 +165,7 @@
 | `fpga_music/src/top.v` | 顶层：触摸 → 合成 → 效果器 → 立体声 DAC（归队友） |
 | `fpga_music/src/instrument_voice_shared.v` | 单声部音源；注意 `3'd6` 的 trim 不能丢 |
 | `fpga_music/src/timbre_presets.v` | 音色表；32 分音与测试音色 |
-| `fpga_music/src/controls/test_mode_control.v` | 测试模式开关（待接线） |
+| `fpga_music/src/test_mode/` | 测试模式入口 + 强制策略（已接线） |
 | `fpga_music/src/audio_vibrato.v` | 颤音；运行时深度改造点 |
 | `滑杆传感器/` | 单轴滑杆驱动（缺 `slider_report`，需补） |
 | `fx_v2/rtl/` | 延迟/混响/合唱 |

@@ -348,7 +348,7 @@ App 端要能**忽略不认识的推送行**;`STATE` 随时可能插在两条应
 
 | 功能 | 命令 | 真实信号 | 现状 |
 | --- | --- | --- | --- |
-| 测试模式 | `M` | `test_mode` | **RTL 在 git 历史里,现行 `src/` 没有** |
+| 测试模式 | `M` | `test_mode` | **已接：入口/策略在 `src/test_mode/`，`M,1`/`M,0` 可用** |
 | LED 演奏指引 | `L` | `led_guide.auto_play` | `led_guide.v` 在 `src/led/` 但**未接 top** |
 | 播放/选曲 | `S` | `song_sel` / `auto_play` / `restart_pulse` | 音序器**未接 top** |
 | 下载槽 | — | `song_sel==8` 新分支 | **不存在,要新写** |
@@ -405,9 +405,20 @@ endmodule
 
 所以:手机开了就一直颤;手机没开但按住键也颤;两边都没动就不颤。
 
-### 5.5 测试模式:从历史恢复
+### 5.5 测试模式
 
-文件在提交 `a23e46c` 里存在,被 `7d7b43d 更新 src 源码` 整目录替换掉了。
+**2026-11-04 更新：已实现并接线，不需要再从历史恢复。** 现行实现：
+
+- `fpga_music/src/test_mode/test_mode_control.v`：组合键 T18（音色键）+ U21（颤音键）
+  长按 1.5 s，或蓝牙 `M,1`/`M,0`；
+- `fpga_music/src/test_mode/test_mode_policy.v`：强制音色 6、旁路效果器、关颤音、
+  冻结滑杆、八度归零、关自动演奏/吉他；
+- `top.v` 已接 `freeze`、`timbre_sel_engine`、`fx_bypass`、`vibrato_disable` 等；
+- TB：`sim/tb_test_mode_control.v`、`sim/tb_test_mode_policy.v`，集成用例在
+  `sim/tb_integrated_top.v`。
+
+以下旧内容仅作历史参考。原文件在提交 `a23e46c` 里存在，被 `7d7b43d 更新 src 源码`
+整目录替换掉了。
 
 ```bash
 git show a23e46c:fpga_music/src/controls/test_mode_control.v > fpga_music/wip/controls/test_mode_control.v
@@ -429,8 +440,9 @@ output vibrato_disable               // 测试模式下应为 1
 
 1. **`timbre_held` 现在没有。** 顶层只有 `timbre_press`(按一下的脉冲)。
    要从 `button_event` 把 `held` 引出来。
-2. **组合键要重新选。** 原文档写的是 T18+U21,但那是旧排布
-   (现在 T18 是八度+,U21 是八度−)。**选哪两个键需要队友定**。
+2. **组合键要重新选。** 旧文档写的是 T18+U21，但当时排布和现在不同；现行
+   `top.v` 已确认 T18 是音色键、U21 是颤音键，组合键就按这两个接。
+   注意按 T18 会顺带让音色前进一格，属可接受副作用。
 3. **和蓝牙的 `M` 命令合并**:
 
 ```verilog
