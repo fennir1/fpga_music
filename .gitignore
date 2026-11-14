@@ -40,3 +40,22 @@ fpga_music/synth/*.log
 # ---- 回归脚本和 integration.tcl 的临时输出 ----
 build/
 fpga_music/synth/build/
+
+# ---- final_20261104 综合/布线产物（源码、脚本、BUILD_STATUS.md 要上传，产物不要）----
+final_20261104/impl/
+final_20261104/synth/*.log
+final_20261104/synth/backup_build1/*.fs
+final_20261104/synth/backup_build1/*.vg
+final_20261104/synth/backup_build1/*.rpt.txt
+*.gprj.user
+
+# ---- 决赛能力测试资料 / 第三方参考书 / 位流产物 ----
+# 这些和「无弦琴」项目本身无关，只在本地留档，不进仓库。
+refs/
+practice/
+tools/bitstream/
+
+# ---- 队友集成目录的构建产物与日志（工程文件要，产物不要）----
+fpga_music/team_integration/impl/
+fpga_music/team_integration/build_*.log
+tools/usb_watch.log
