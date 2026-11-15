@@ -311,6 +311,7 @@ module shared_instrument_engine #(parameter integer VOICES_PER_ENGINE=4) (
             3'd3: timbre_trim = 17'sd47805;  // 钢琴
             3'd4: timbre_trim = 17'sd16545;  // 管风琴
             3'd5: timbre_trim = 17'sd22093;  // 灵活音色：基准不变
+            3'd6: timbre_trim = 17'sd32768; // unity trim for 32-partial test
             default: timbre_trim = 17'sd0;
         endcase
     end

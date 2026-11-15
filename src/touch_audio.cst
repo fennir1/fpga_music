@@ -35,9 +35,9 @@ IO_LOC "enc_b" R19;
 IO_PORT "enc_b" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 IO_LOC "enc_a" P19;
 IO_PORT "enc_a" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
-IO_LOC "button_fx_s" Y22;// 红色
+IO_LOC "button_fx_s" Y22;// 灰色
 IO_PORT "button_fx_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
-IO_LOC "button_fx_bypass_s" AA20;//灰色
+IO_LOC "button_fx_bypass_s" AA20;//红色
 IO_PORT "button_fx_bypass_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 IO_LOC "button_octave_down_s" Y21;//白色
 IO_PORT "button_octave_down_s" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;

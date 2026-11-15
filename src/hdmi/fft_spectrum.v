@@ -1,24 +1,28 @@
 `timescale 1ns/1ps
-// Passive 1024-point Hann/radix-2 DIT FFT. Input PCM16; internal Q16.2,
-// each stage scales by 1/2. Busy/ack waiting drops observation samples only.
+// Passive 1024-point Hann/radix-2 DIT FFT, clocked at 100 MHz.
+// ONE butterfly datapath, TWO shared 18x18 multiplier lanes; a separate
+// 16x16 Hann multiplier. No stage/butterfly hardware replication.
+// Input PCM16; internal sample*4, each FFT stage scales by 1/2.
+// Busy/ack waiting drops observation samples only, never audio playback.
 module fft_spectrum(input wire clk,rst_n,sample_valid,
     input wire signed [15:0] sample,input wire ack_toggle,
     output reg result_toggle,output reg [255:0] result);
     localparam [4:0] COLLECT=0,RA=1,LA=2,RB=3,LB=4,MUL_DIRECT=5,
         MUL_CROSS=6,ROT=7,WA=8,WB=9,ADV=10,SR=11,SL=12,SM=13,SS=14,
-        PUB=15,WAIT_ACK=16;
+        PUB=15,WAIT_ACK=16,ROT_SCALE=17,LOG_LEAD=18,LOG_SHIFT=19,LOG_WRITE=20;
     reg [4:0] state;
     reg [3:0] stage;
     reg [9:0] count,base,offset,half,scan_index;
     reg [4:0] band;
-    reg full,ack_meta,ack_sync;
+    reg full;
+    (* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg ack_meta,ack_sync;
     reg win_v1,win_v2;reg [9:0] addr1,addr2;
     reg signed [15:0] raw;
     reg signed [31:0] window_product;
     wire accept=(state==COLLECT)&&!full&&sample_valid;
     wire [15:0] window_coefficient;
     wire [31:0] twiddle;
-    wire [8:0] twiddle_index=offset << (9-stage);
+    wire [8:0] twiddle_index=offset[8:0] << (4'd9-stage);
     fft_hann_rom window_rom(.clk(clk),.addr(count),.q(window_coefficient));
     fft_twiddle_rom twiddle_rom(.clk(clk),.addr(twiddle_index),.q(twiddle));
     function [9:0] reverse10;input [9:0] a;integer k;
@@ -37,27 +41,27 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
         28:upper_bin=304;29:upper_bin=362;30:upper_bin=431;default:upper_bin=512;
         endcase end
     endfunction
-    function [7:0] log_height;input [36:0] power;
-        integer k,lead,h;reg [36:0] shifted;
+    function [5:0] leading_bit;input [36:0] value;
+        integer k;
         begin
-            lead=0;for(k=0;k<37;k=k+1)if(power[k])lead=k;
-            shifted=(lead>=3)?(power>>(lead-3)):0;
-            h=(lead-6)*8+{29'd0,shifted[2:0]};
-            if(power==0||lead<6)log_height=0;
-            else if(h>192)log_height=192;else log_height=h;
+            leading_bit=0;
+            for(k=0;k<37;k=k+1)if(value[k])leading_bit=k[5:0];
         end
     endfunction
     reg signed [17:0] ar,ai,br,bi;
     reg signed [17:0] factor_re,factor_im;
     reg signed [35:0] product_re,product_im;
-    reg signed [33:0] direct_re,direct_im;
+    reg signed [35:0] direct_re,direct_im;
+    reg signed [36:0] rotated_re,rotated_im;
     reg signed [18:0] tr,ti;
-    wire signed [34:0] rotation_re={direct_re[33],direct_re}-{direct_im[33],direct_im};
-    wire signed [34:0] rotation_im={product_re[33],product_re[33:0]}+
-                                   {product_im[33],product_im[33:0]};
-    wire signed [19:0] sum_re=$signed(ar)+$signed(tr),sum_im=$signed(ai)+$signed(ti);
-    wire signed [19:0] dif_re=$signed(ar)-$signed(tr),dif_im=$signed(ai)-$signed(ti);
-    wire signed [17:0] win_sample=window_product>>>13;
+    wire signed [36:0] rotation_re={direct_re[35],direct_re}-{direct_im[35],direct_im};
+    wire signed [36:0] rotation_im={product_re[35],product_re}+{product_im[35],product_im};
+    wire signed [19:0] sum_re=$signed({{2{ar[17]}},ar})+$signed({tr[18],tr});
+    wire signed [19:0] sum_im=$signed({{2{ai[17]}},ai})+$signed({ti[18],ti});
+    wire signed [19:0] dif_re=$signed({{2{ar[17]}},ar})-$signed({tr[18],tr});
+    wire signed [19:0] dif_im=$signed({{2{ai[17]}},ai})-$signed({ti[18],ti});
+    // Explicit slices avoid implicit signed-width truncation warnings.
+    wire signed [17:0] win_sample=window_product[30:13];
     reg ram_we,ram_re;reg [9:0] ram_addr;reg [35:0] ram_wd;wire [35:0] ram_q;
     fft_work_ram storage(clk,ram_we,ram_re,ram_addr,ram_wd,ram_q);
     always @*begin
@@ -69,9 +73,14 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
         WA:begin ram_we=1;ram_addr=base+offset;ram_wd={sum_re[18:1],sum_im[18:1]};end
         WB:begin ram_we=1;ram_addr=base+offset+half;ram_wd={dif_re[18:1],dif_im[18:1]};end
         SR:begin ram_re=1;ram_addr=scan_index;end
+        default:begin end
         endcase
     end
     reg [36:0] max_power;
+    reg [36:0] log_power;
+    reg [5:0] log_lead;
+    reg [36:0] log_shifted;
+    wire [5:0] log_exponent=log_lead-6'd6;
     wire [36:0] power={1'b0,product_re}+{1'b0,product_im};
     wire [36:0] band_peak=(power>max_power)?power:max_power;
     always @(posedge clk or negedge rst_n)begin
@@ -81,7 +90,8 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
             win_v1<=0;win_v2<=0;addr1<=0;addr2<=0;raw<=0;window_product<=0;
             ar<=0;ai<=0;br<=0;bi<=0;factor_re<=0;factor_im<=0;
             product_re<=0;product_im<=0;direct_re<=0;direct_im<=0;tr<=0;ti<=0;
-            max_power<=0;
+            rotated_re<=0;rotated_im<=0;
+            max_power<=0;log_power<=0;log_lead<=0;log_shifted<=0;
         end else begin
             ack_meta<=ack_toggle;ack_sync<=ack_meta;
             win_v1<=accept;win_v2<=win_v1;
@@ -113,11 +123,12 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
                 state<=MUL_CROSS;
             end
             MUL_CROSS:begin
-                direct_re<=product_re[33:0];
-                direct_im<=product_im[33:0];
+                direct_re<=product_re;
+                direct_im<=product_im;
                 state<=ROT;
             end
-            ROT:begin tr<=rotation_re>>>15;ti<=rotation_im>>>15;state<=WA;end
+            ROT:begin rotated_re<=rotation_re;rotated_im<=rotation_im;state<=ROT_SCALE;end
+            ROT_SCALE:begin tr<=rotated_re[33:15];ti<=rotated_im[33:15];state<=WA;end
             WA:state<=WB;
             WB:state<=ADV;
             ADV:begin
@@ -139,15 +150,28 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
             SM:state<=SS;
             SS:begin
                 if(scan_index==upper_bin(band)-1)begin
-                    result[band*8+:8]<=log_height(band_peak);band<=band+1'b1;max_power<=0;
-                end else max_power<=band_peak;
-                if(scan_index==511)state<=PUB;else begin scan_index<=scan_index+1'b1;state<=SR;end
+                    log_power<=band_peak;max_power<=0;state<=LOG_LEAD;
+                end else begin
+                    max_power<=band_peak;scan_index<=scan_index+1'b1;state<=SR;
+                end
+            end
+            LOG_LEAD:begin log_lead<=leading_bit(log_power);state<=LOG_SHIFT;end
+            LOG_SHIFT:begin
+                log_shifted<=(log_lead>=3)?(log_power>>(log_lead-6'd3)):37'd0;
+                state<=LOG_WRITE;
+            end
+            LOG_WRITE:begin
+                if(log_power==0||log_lead<6)result[band*8+:8]<=8'd0;
+                else if(log_lead>=30)result[band*8+:8]<=8'd192;
+                else result[band*8+:8]<={log_exponent[4:0],log_shifted[2:0]};
+                band<=band+1'b1;
+                if(scan_index==511)state<=PUB;
+                else begin scan_index<=scan_index+1'b1;state<=SR;end
             end
             PUB:begin result_toggle<=~result_toggle;state<=WAIT_ACK;end
             WAIT_ACK:if(ack_sync==result_toggle)begin count<=0;full<=0;state<=COLLECT;end
+            default:begin state<=COLLECT;count<=0;full<=0;end
             endcase
         end
     end
 endmodule
-
-

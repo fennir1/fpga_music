@@ -79,11 +79,21 @@ module guitar_engine #(
     end
 
     // The longest KS path emits at sample_ce+9; its valid is collected at +10.
-    // Publish at +16, with zero for every inactive/aborted voice in THIS frame.
+    // Register the capture-start control locally: shared-engine busy/state
+    // decode must not drive the wide voice_samples register's CE directly.
+    // KS sample_ce itself is unchanged, so note/KS arithmetic timing is kept.
+    // Publish at +17, with zero for every inactive/aborted voice in THIS frame.
+    // Integrated poly engine still selects this frame on the much later synth
+    // completion edge. Standalone local-mixer output moves by one clk only.
     // Complete frames are emitted even when all strings are inactive.
     localparam [4:0] CAPTURE_LAST=5'd15;
     reg [4:0] capture_count;
     reg capturing;
+    (* syn_preserve = 1 *) reg capture_start_q;
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n) capture_start_q<=1'b0;
+        else capture_start_q<=sample_ce;
+    end
     integer k;
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
@@ -91,7 +101,7 @@ module guitar_engine #(
             voice_samples<=0; voice_frame_valid<=0;
         end else begin
             voice_frame_valid<=1'b0;
-            if(sample_ce) begin
+            if(capture_start_q) begin
                 voice_samples<=0; capture_count<=0; capturing<=1'b1;
             end else if(capturing) begin
                 for(k=0;k<STRINGS;k=k+1)

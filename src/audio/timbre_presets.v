@@ -180,6 +180,24 @@ module timbre_presets (
         end
     endfunction
 
+    // 测试音色：32个等间隔分音。频率比 1.0x, 1.5x, 2.0x ... 16.5x，
+    // 最高 16.5x。以 C4(261.6 Hz) 计最高约 4.3 kHz，八度+1 后约 8.6 kHz，
+    // 都在 0.45*Fs 以内；八度再往上会超，所以测试模式必须冻结八度（见 test_mode_policy）。
+    // 每路幅度 512，32 路合计 16384，是 32768 的一半，留 6 dB 余量。
+    // 衰减乘数 16777216 表示不衰减，谱峰幅度恒定，便于频谱仪读数。
+    // 初相位按 1/32 圈递增，避免 32 路同相叠加成尖峰。
+    function [93:0] test_data;
+        input [4:0] address;
+        begin
+            test_data = {
+                21'd65536 + {1'b0, address, 15'd0}, // 1.0x .. 16.5x
+                16'd512,                            // 32 路总和 16384，留 6 dB 余量
+                25'd16777216,                       // 无自然衰减
+                {address, 27'd0}                    // 相位 0 .. 31/32 圈
+            };
+        end
+    endfunction
+
     always @* begin
         preset_valid = 1'd0;
         use_legacy_wave = 1'd0;
@@ -287,6 +305,27 @@ module timbre_presets (
                         partial_data[72:57] * {1'b0, custom_brightness};
                     partial_data[72:57] = brightness_product >> 7;
                 end
+            end
+
+            // 测试音色：32 分音，只由测试模式选中（timbre_control 不经过 6）。
+            // 起音/释音系数与仓库版 test_mode 一致：起音约 10 ms，松键后 1 s 尾巴。
+            // 不用 hammer（击弦），否则会额外产生与分音无关的瞬态，污染频谱。
+            3'd6: begin
+                preset_valid = 1'd1;
+                use_legacy_wave = 1'd0;
+                partial_count = 6'd32;
+                attack_mul_q24 = 25'd16300000;
+                release_mul_q24 = 25'd16700000;
+                release_on_gate = 1'd1;
+                natural_stop_samples = 24'd0;
+                release_tail_samples = 24'd48000;
+                mix_gain_q15 = 16'd32768;
+                hammer_enable = 1'd0;
+                hammer_level_q15 = 16'd0;
+                hammer_attack_mul_q24 = 25'd0;
+                hammer_decay_mul_q24 = 25'd0;
+                hammer_length_samples = 24'd0;
+                partial_data = test_data(partial_index);
             end
 
             default: begin end

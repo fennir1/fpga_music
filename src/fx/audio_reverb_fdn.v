@@ -319,17 +319,23 @@ module audio_reverb_fdn #(
     // ------------------------------------------------------------------
     // Feedback processing pipeline strobes.
     //
-    // Stage 1 runs three clocks after sample_en, when the delay-line output
-    // is valid.  The damping, Hadamard, coefficient multiply and injection
-    // are then split over four clocks (s1..s4).  At 48 kHz a sample lasts
-    // about 1041 clocks, so this adds no audio latency; it only gives the
-    // 50 MHz timing an easy register boundary between every arithmetic step.
+    // The wet-output strobes s1..s4 retain their original timing.
+    // Damping feedback is separate: difference at +2, multiply at +3,
+    // accumulation at +4, Hadamard at +5, feedback multiply at +6,
+    // injection at +7. All finish well before the next 48 kHz sample.
+    // delay_line_li updates fdn_out at +1; the +2 capture sees that new data.
     // ------------------------------------------------------------------
     reg [6:0] proc_pipe;
     wire      s1_en      = proc_pipe[2];
     wire      s2_en      = proc_pipe[3];
     wire      s3_en      = proc_pipe[4];
     wire      s4_en      = proc_pipe[5];
+    wire damp_diff_en = proc_pipe[1];
+    wire damp_mul_en  = proc_pipe[2];
+    wire damp_acc_en  = proc_pipe[3];
+    wire hadamard_en  = proc_pipe[4];
+    wire feedback_en  = proc_pipe[5];
+    wire injection_en= proc_pipe[6];
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)
@@ -354,7 +360,9 @@ module audio_reverb_fdn #(
     reg signed [18:0] fb_val [0:7];
     reg signed [23:0] damp_x;
     reg signed [24:0] damp_difference;
-    reg signed [24+DAMP_W:0] damp_product;
+    // Preserve the original signed widths and the exact Q8 truncation point.
+    reg signed [24:0] damp_diff_pipe [0:7];
+    reg signed [24+DAMP_W:0] damp_product_pipe [0:7];
     reg signed [25:0] lp_calc;
     reg signed [16:0] a0,a1,a2,a3,a4,a5,a6,a7;
     reg signed [17:0] b0,b1,b2,b3,b4,b5,b6,b7;
@@ -405,6 +413,8 @@ module audio_reverb_fdn #(
                 h_val[i]   <= 19'sd0;
                 fb_val[i]  <= 19'sd0;
                 inj_reg[i] <= 16'sd0;
+                damp_diff_pipe[i] <= 25'sd0;
+                damp_product_pipe[i] <= 0;
             end
 
             dc_lp_l  <= 24'sd0;
@@ -416,14 +426,24 @@ module audio_reverb_fdn #(
             out_valid <= s4_en;
 
             // ------------------------------------------------------------------
-            // Stage 1: one-pole damping in Q8, registered into lp_acc/lp_smp
+            // Damping: subtraction -> multiplication -> accumulation.
+            // Do not combine these back into one cycle: lp_acc feedback was
+            // the reported 50 MHz setup critical path.
             // ------------------------------------------------------------------
-            if (s1_en) begin
+            if (damp_diff_en) begin
                 for (i = 0; i < 8; i = i + 1) begin
                     damp_x=$signed({fdn_out[i],8'd0});
                     damp_difference=$signed(damp_x)-$signed(lp_acc[i]);
-                    damp_product=damp_difference*DAMP_CODE;
-                    lp_calc=lp_acc[i]+$signed(damp_product[24+DAMP_W:8]);
+                    damp_diff_pipe[i]<=damp_difference;
+                end
+            end
+            if (damp_mul_en) begin
+                for (i = 0; i < 8; i = i + 1)
+                    damp_product_pipe[i]<=damp_diff_pipe[i]*DAMP_CODE;
+            end
+            if (damp_acc_en) begin
+                for (i = 0; i < 8; i = i + 1) begin
+                    lp_calc=lp_acc[i]+$signed(damp_product_pipe[i][24+DAMP_W:8]);
                     lp_acc[i] <= lp_calc[23:0];
                     lp_smp[i] <= lp_calc[23:8];
                 end
@@ -432,7 +452,7 @@ module audio_reverb_fdn #(
             // ------------------------------------------------------------------
             // Stage 2: three-stage fast Walsh-Hadamard transform (unnormalised)
             // ------------------------------------------------------------------
-            if (s2_en) begin
+            if (hadamard_en) begin
                 a0 = lp_smp[0] + lp_smp[1];
                 a1 = lp_smp[0] - lp_smp[1];
                 a2 = lp_smp[2] + lp_smp[3];
@@ -465,7 +485,7 @@ module audio_reverb_fdn #(
             // Stage 3: multiply by feedback coefficients with the 1/sqrt(8)
             // normalisation already folded in.
             // ------------------------------------------------------------------
-            if (s3_en) begin
+            if (feedback_en) begin
                 fb_val[0] <= mul_fb(h_val[0], $signed(FB0[14:0]));
                 fb_val[1] <= mul_fb(h_val[1], $signed(FB1[14:0]));
                 fb_val[2] <= mul_fb(h_val[2], $signed(FB2[14:0]));
@@ -480,7 +500,7 @@ module audio_reverb_fdn #(
             // Stage 4: alternating-sign stereo injection at half level, then
             // saturate and drive the delay lines.
             // ------------------------------------------------------------------
-            if (s4_en) begin
+            if (injection_en) begin
                 inj_reg[0] <= sat16(fb_val[0] + (diff_l_s >>> 1));
                 inj_reg[1] <= sat16(fb_val[1] - (diff_r_s >>> 1));
                 inj_reg[2] <= sat16(fb_val[2] - (diff_l_s >>> 1));
@@ -540,4 +560,3 @@ module audio_reverb_fdn #(
     end
 `endif
 endmodule
-

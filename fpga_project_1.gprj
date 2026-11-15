@@ -33,12 +33,11 @@
         <File path="src/audio/timbre_presets.v" type="file.verilog" enable="1"/>
         <File path="src/audio/touch_note_mapper.v" type="file.verilog" enable="1"/>
         <File path="src/audio/voice_mixer_tree.v" type="file.verilog" enable="1"/>
-        <File path="src/autoplay/autoplay_exodus_sequencer.v" type="file.verilog" enable="1"/>
         <File path="src/autoplay/autoplay_note_map.v" type="file.verilog" enable="1"/>
         <File path="src/autoplay/autoplay_note_merge.v" type="file.verilog" enable="1"/>
         <File path="src/autoplay/autoplay_player.v" type="file.verilog" enable="1"/>
-        <File path="src/autoplay/autoplay_sequencer.v" type="file.verilog" enable="1"/>
-        <File path="src/autoplay/autoplay_song_rom.v" type="file.verilog" enable="1"/>
+        <File path="src/autoplay/autoplay_poly_sequencer.v" type="file.verilog" enable="1"/>
+        <File path="src/autoplay/autoplay_poly_song_rom.v" type="file.verilog" enable="1"/>
         <File path="src/bt/bt_app_link.v" type="file.verilog" enable="1"/>
         <File path="src/bt/bt_cmd_apply.v" type="file.verilog" enable="1"/>
         <File path="src/bt/bt_cmd_parse.v" type="file.verilog" enable="1"/>
@@ -84,6 +83,9 @@
         <File path="src/hdmi/audio_visualizer.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/dual_view_render.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_hann_rom.v" type="file.verilog" enable="1"/>
+        <File path="src/hdmi/fft_pll_100m.v" type="file.verilog" enable="1"/>
+        <File path="src/hdmi/fft_result_cdc.v" type="file.verilog" enable="1"/>
+        <File path="src/hdmi/fft_sample_cdc.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_spectrum.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_twiddle_rom.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_work_ram.v" type="file.verilog" enable="1"/>
@@ -114,6 +116,8 @@
         <File path="src/physical/ks_string.v" type="file.verilog" enable="1"/>
         <File path="src/physical/note_to_delay.v" type="file.verilog" enable="1"/>
         <File path="src/status_rgb.v" type="file.verilog" enable="1"/>
+        <File path="src/test_mode/test_mode_control.v" type="file.verilog" enable="1"/>
+        <File path="src/test_mode/test_mode_policy.v" type="file.verilog" enable="1"/>
         <File path="src/top.v" type="file.verilog" enable="1"/>
         <File path="src/uart_rx.v" type="file.verilog" enable="1"/>
         <File path="src/uart_tx.v" type="file.verilog" enable="1"/>

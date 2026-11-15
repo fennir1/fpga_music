@@ -166,6 +166,12 @@ module top #(
     wire signed [3:0] bt_o_value;
     wire [1:0] bt_f_value;
     wire bt_vibrato, bt_test_mode, bt_game_running;
+    // TEST_MODE_MINIMAL_INTEGRATION: one state shared by key and Bluetooth.
+    wire test_mode, test_mode_cmd_set, test_mode_cmd_value;
+    wire test_mode_key_allowed;
+    wire [2:0] timbre_sel_engine;
+    wire test_fx_bypass, test_vibrato_disable, test_freeze;
+    wire test_octave_disable, test_autoplay_disable, test_bell_disable;
     // 接在 mapper 与 allocator 之间。
     octave_control #(
         .MIN_OCTAVE(-2),
@@ -181,9 +187,9 @@ module top #(
         .at_max(),
         .note_valid(octave_note_valid),
         .range_error(),
-        .up_event(octave_up_press && !bt_game_running),
-        .down_event(octave_down_press && !bt_game_running),
-        .ext_set(bt_o_set),
+        .up_event(octave_up_press && !bt_game_running && !test_octave_disable),
+        .down_event(octave_down_press && !bt_game_running && !test_octave_disable),
+        .ext_set(bt_o_set && !test_octave_disable),
         .ext_value(bt_o_value),
         .note_ids_in(bt_key_table_modified ? bt_key_table_notes : key_notes)
     );
@@ -254,9 +260,10 @@ module top #(
                     velocity_note_allowed[velocity_note_index] <= 0;
                 if (key_on[velocity_note_index]) begin
                     velocity_key_notes[velocity_note_index*7 +:7] <=
-                        octave_key_notes[velocity_note_index*7 +:7];
+                        test_octave_disable ? key_notes[velocity_note_index*7 +:7] :
+                                              octave_key_notes[velocity_note_index*7 +:7];
                     velocity_note_allowed[velocity_note_index] <=
-                        octave_note_valid[velocity_note_index];
+                        test_octave_disable ? 1'b1 : octave_note_valid[velocity_note_index];
                 end
             end
         end
@@ -284,7 +291,7 @@ module top #(
     slider_controls #(
         .CLK_HZ(CLK_HZ), .BRIGHTNESS_DEFAULT(CUSTOM_BRIGHTNESS)
     ) u_slider_controls (
-        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(1'b0),
+        .clk(sys_clk), .rst_n(audio_rst_n), .freeze(test_freeze),
         .timbre_pos(adc_slider_position[0 +:7]), .timbre_valid(adc_slider_valid[0]),
         .bend_pos(adc_slider_position[7 +:7]), .bend_valid(adc_slider_valid[1]),
         .wet_pos(adc_slider_position[14 +:7]), .wet_valid(adc_slider_valid[2]),
@@ -336,7 +343,7 @@ module top #(
         .BASE_NOTE(BASE_NOTE),
         .REMOTE_DRUM_ENABLE(1),
         .AUTOPLAY_CONTROL_ENABLE(1),
-        .LAST_BUILTIN_SONG(4'd4)
+        .LAST_BUILTIN_SONG(4'd5)
     ) u_bt_app (
         .clk(sys_clk), .rst_n(rst_n), .audio_rst_n(audio_rst_n),
         .sample_ce(sample_ce), .bt_rx(bt_rx), .bt_tx(bt_tx),
@@ -380,6 +387,9 @@ module top #(
         .o_set(bt_o_set), .o_val(bt_o_value),
         .f_set(bt_f_set), .f_val(bt_f_value),
         .bt_vibrato(bt_vibrato), .test_mode(bt_test_mode),
+        .system_test_mode(test_mode),
+        .test_mode_cmd_set(test_mode_cmd_set), .test_mode_cmd_value(test_mode_cmd_value),
+        .test_mode_key_allowed(test_mode_key_allowed),
         .game_running(bt_game_running),
         .guide_next_key(), .guide_ticks_to_target(), .guide_beat()
     );
@@ -412,7 +422,7 @@ module top #(
         .ext_playback_set(bt_playback_set),
         .ext_playback_run(bt_playback_run),
         .ext_playback_song(bt_playback_song),
-        .playback_inhibit(bt_playback_inhibit),
+        .playback_inhibit(bt_playback_inhibit | test_autoplay_disable),
         .song_sel(autoplay_song),
         .tick_pos(autoplay_tick),
         .playing(led_guide_mode),
@@ -423,6 +433,7 @@ module top #(
     );
 
     wire timbre_press;
+    wire timbre_held;
     wire [2:0] timbre_sel;
     button_event #(
         .DEBOUNCE_CYCLES(250000),
@@ -430,7 +441,7 @@ module top #(
     ) u_timbre_button (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .button_in(button_timbre_s),
-        .held(), .press_event(timbre_press), .release_event()
+        .held(timbre_held), .press_event(timbre_press), .release_event()
     );
     timbre_control #(.DEFAULT_TIMBRE(3'd0),.ENABLE_GUITAR(1)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
@@ -460,7 +471,7 @@ module top #(
             bend_freq_word u_bend (
                 .clk(sys_clk), .rst_n(audio_rst_n),
                 .base_freq_word(voice_freq_words[bend_voice_index*32 +:32]),
-                .bend_q15(expression_bend_q15),
+                .bend_q15(test_freeze ? 16'sd0 : expression_bend_q15),
                 .bent_freq_word(voice_freq_words_bent[bend_voice_index*32 +:32])
             );
         end
@@ -485,7 +496,7 @@ module top #(
         .freq_words(voice_freq_words_bent),
         .velocities(voice_velocities),
 
-        .timbre_sel(timbre_sel),
+        .timbre_sel(timbre_sel_engine),
         .custom_brightness(expression_brightness),
 
         .voice_active(voice_active),
@@ -517,6 +528,23 @@ module top #(
         .release_event()
     );
 
+    // Same combination as upstream: timbre + vibrato held for 1.5 s.
+    // Normal key press behavior is unchanged; the combo may advance raw timbre.
+    test_mode_control #(.HOLD_CYCLES((CLK_HZ/2)*3)) u_test_mode (
+        .clk(sys_clk), .rst_n(rst_n),
+        .timbre_held(timbre_held), .vibrato_held(vibrato_held),
+        .key_entry_enable(test_mode_key_allowed),
+        .bt_set(test_mode_cmd_set), .bt_value(test_mode_cmd_value),
+        .test_mode(test_mode)
+    );
+    test_mode_policy #(.TEST_TIMBRE(3'd6)) u_test_mode_policy (
+        .test_mode(test_mode), .timbre_sel_in(timbre_sel),
+        .timbre_sel_out(timbre_sel_engine), .fx_bypass(test_fx_bypass),
+        .vibrato_disable(test_vibrato_disable), .freeze(test_freeze),
+        .octave_disable(test_octave_disable), .autoplay_disable(test_autoplay_disable),
+        .bell_disable(test_bell_disable)
+    );
+
     audio_vibrato #(
         .SAMPLE_RATE(48000),
         .VIBRATO_RATE_MILLIHZ(6000), // 速度：6Hz
@@ -526,7 +554,7 @@ module top #(
         .rst_n(audio_rst_n),
         .sample_in(bt_audio_sample),
         .sample_in_valid(bt_audio_valid),
-        .vibrato_enable((vibrato_held || bt_vibrato) && !bt_test_mode),
+        .vibrato_enable((vibrato_held || bt_vibrato) && !test_vibrato_disable),
         .sample_in_ready(vibrato_ready),
         .sample_out(vibrato_sample),
         .sample_out_valid(vibrato_valid),
@@ -625,7 +653,7 @@ module top #(
         .clk(sys_clk),
         .rst_n(audio_rst_n),
         .sample_ce(sample_ce),
-        .trigger(bell_trigger),
+        .trigger(bell_trigger && !test_bell_disable),
         .sample(bell_sample),
         .active(bell_active),
         .sample_valid(bell_sample_valid),
@@ -640,7 +668,7 @@ module top #(
         .clk(sys_clk),
         .rst_n(audio_rst_n),
         .main_sample(vibrato_sample),
-        .bell_sample(bell_sample),
+        .bell_sample(test_bell_disable ? 16'sd0 : bell_sample),
         .main_valid(vibrato_valid),
         .sample_out(mixed_with_bell),
         .sample_valid(mixed_with_bell_valid)
@@ -737,7 +765,7 @@ module top #(
         .fx_wet_position(expression_wet),
         .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe),
-        .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(bt_test_mode)
+        .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass)
     );
     wire hdmi_score_valid, hdmi_score_ready;
     wire [687:0] hdmi_score_state;
@@ -833,8 +861,8 @@ module top #(
             .fx_wet_valid(expression_wet_valid),
             .fx_wet_strobe(expression_wet_strobe),
             .key_gate(key_gate),
-            .timbre_sel(timbre_sel),
-            .octave_offset(lcd_octave_offset),
+            .timbre_sel(timbre_sel_engine),
+            .octave_offset(test_octave_disable ? 8'sd0 : lcd_octave_offset),
             .effect_mode(effect_mode),
             .vibrato_held(vibrato_held),
             .bend_q15(expression_bend_q15),

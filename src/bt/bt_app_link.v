@@ -45,7 +45,11 @@ module bt_app_link #(
     output wire [6:0] v_val,
     output wire signed [3:0] o_val,
     output wire [1:0] f_val,
-    output reg bt_vibrato, test_mode, guide_enable,
+    output reg bt_vibrato, guide_enable,
+    output wire test_mode,
+    // Single authoritative state in top/u_test_mode; M commands are pulses.
+    input wire system_test_mode,
+    output wire test_mode_cmd_set, test_mode_cmd_value, test_mode_key_allowed,
     output wire game_running,
     output wire [11:0] guide_mask,
     output wire [3:0] guide_next_key,
@@ -178,6 +182,10 @@ module bt_app_link #(
     wire        ap_ack;
 
     wire b_set, b_val, m_set, m_val, l_set, l_val;
+    assign test_mode = system_test_mode;
+    assign test_mode_cmd_set = m_set;
+    assign test_mode_cmd_value = m_val;
+    assign test_mode_key_allowed = !game_running && performance_mode == 2'd0;
 
     bt_cmd_apply #(.LAST_BUILTIN_SONG(LAST_BUILTIN_SONG)) u_apply (
         .clk(clk), .rst_n(rst_n),
@@ -212,11 +220,9 @@ module bt_app_link #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             bt_vibrato <= 1'b0;
-            test_mode <= 1'b0;
             guide_enable <= 1'b1;
         end else begin
             if (b_set) bt_vibrato <= b_val;
-            if (m_set) test_mode <= m_val;
             if (l_set) guide_enable <= l_val;
         end
     end

@@ -60,8 +60,16 @@ module hdmi_view #(
         .clkout0(pix_clk), .clkout1(serial_clk)
     );
 
-    // PLL 锁定前一直复位；锁定后像素域四级同步释放。
-    wire pix_async_n = sys_rst_n && pll_lock;
+    // FFT uses a separate PLL; video clocks and the 50 MHz audio engine
+    // remain unchanged. This is 2x frequency multiplication, not division.
+    wire fft_clk, fft_pll_lock;
+    fft_pll_100m u_fft_pll (
+        .clkin(sys_clk), .lock(fft_pll_lock), .clkout(fft_clk)
+    );
+
+    // All three observer endpoints share reset assertion. Either PLL losing
+    // lock resets BOTH sides of every toggle link; release is local/synchronous.
+    wire pix_async_n = sys_rst_n && pll_lock && fft_pll_lock;
 
     reg [3:0] pix_release = 4'd0;
     always @(posedge pix_clk or negedge pix_async_n)
@@ -76,6 +84,12 @@ module hdmi_view #(
         if (!pix_async_n) observer_release <= 4'd0;
         else              observer_release <= {observer_release[2:0], 1'b1};
     wire observer_rst_n = &observer_release;
+
+    (* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg [3:0] fft_release = 4'd0;
+    always @(posedge fft_clk or negedge pix_async_n)
+        if (!pix_async_n) fft_release <= 4'd0;
+        else             fft_release <= {fft_release[2:0], 1'b1};
+    wire fft_rst_n = &fft_release;
 
     // ------------------------------------------------------------------
     // 视频时序：1024x600，H=1344 V=635，正极性 HS/VS，约 30.03 Hz。
@@ -138,6 +152,7 @@ module hdmi_view #(
         .PIXEL_HZ(PIXEL_HZ)
     ) u_display (
         .audio_clk(sys_clk), .audio_rst_n(observer_rst_n),
+        .fft_clk(fft_clk), .fft_rst_n(fft_rst_n),
         .sample_valid(sample_valid), .sample(sample_mono), .scope_sample(sample_l), .clip_in(1'b0),
         .xy_valid(sample_valid), .x_sample(sample_l), .y_sample(sample_r),
         .pixel_clk(pix_clk), .pixel_rst_n(pix_rst_n),
@@ -160,5 +175,3 @@ module hdmi_view #(
     );
 
 endmodule
-
-
