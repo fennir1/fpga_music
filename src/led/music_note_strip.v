@@ -35,33 +35,40 @@ module music_note_strip #(
     input wire [11:0] live_keys,guide_keys,
     input wire [23:0] status_grb,
     output wire pin,
-    input wire game_mode
+    input wire game_mode,practice_mode,
+    input wire [11:0] feedback_mask,input wire [1:0] feedback
 );
     localparam integer PIXELS=1+12*LEDS_PER_KEY+TRAIL_PIXELS;
     localparam integer WIDTH=PIXELS*24;
     localparam integer COUNT_W=(REFRESH_CYCLES>1)?$clog2(REFRESH_CYCLES):1;
-    reg mode_q, game_q;
+    reg mode_q, game_q,practice_q;
+    reg [11:0] feedback_mask_q;reg [1:0] feedback_q;
     reg [11:0] live_q,guide_q;
     reg [23:0] status_q;
     always @(posedge clk or negedge rst_n)begin
-        if(!rst_n)begin mode_q<=0;game_q<=0;live_q<=0;guide_q<=0;status_q<=0;end
+        if(!rst_n)begin mode_q<=0;game_q<=0;live_q<=0;guide_q<=0;status_q<=0;practice_q<=0;feedback_mask_q<=0;feedback_q<=0;end
         else begin
             mode_q<=guide_mode;
-            game_q<=game_mode;
+            game_q<=game_mode;practice_q<=practice_mode;
+            feedback_mask_q<=feedback_mask;feedback_q<=feedback;
             live_q<=live_keys;
             guide_q<=guide_keys;
             status_q<=status_grb;
         end
     end
     wire [11:0] shown=mode_q?guide_q:live_q;
-    wire [23:0] guide_color = (game_q === 1'b1) ? {LEVEL,LEVEL,8'd0} : {16'd0,LEVEL};
+    wire [23:0] guide_color = practice_q ? (game_q ? {LEVEL>>1,LEVEL,8'd0} : {LEVEL,LEVEL,8'd0}) : {16'd0,LEVEL};
     wire [WIDTH-1:0] colors_d;
     assign colors_d[WIDTH-1 -:24]=status_q;
     genvar k,j,t;
     generate
         for(k=0;k<12;k=k+1)begin:g_key
-            wire [23:0] color=!shown[k]?24'd0:
-                mode_q?guide_color:{LEVEL,16'd0};
+            wire feedback_on=practice_q && feedback_mask_q[k] && feedback_q!=0;
+            // A new same-key target takes priority over old feedback.
+            wire [23:0] color=(feedback_on && !game_q && feedback_q!=1) ? {8'd0,LEVEL,8'd0} :
+                (mode_q && guide_q[k]) ? guide_color :
+                feedback_on ? (feedback_q==1 ? {LEVEL,16'd0} : {8'd0,LEVEL,8'd0}) :
+                (!shown[k] ? 24'd0 : mode_q ? guide_color : {LEVEL,16'd0});
             localparam integer GROUP=(PIX_MAP>>(k*4))&48'hf;
             for(j=0;j<LEDS_PER_KEY;j=j+1)begin:g_segment
                 localparam integer PIXEL=1+GROUP*LEDS_PER_KEY+j;
@@ -102,3 +109,4 @@ module music_note_strip #(
     end
 `endif
 endmodule
+

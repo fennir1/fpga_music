@@ -5,11 +5,24 @@ module bt_app_link #(
     parameter integer BAUD = 9600,
     parameter integer BASE_NOTE = 60,
     parameter integer STATE_PERIOD_MS = 500,
+    parameter integer HEARTBEAT_TIMEOUT_MS = 5000,
     parameter integer REMOTE_DRUM_ENABLE = 0,
     parameter integer AUTOPLAY_CONTROL_ENABLE = 0,
     parameter [3:0] LAST_BUILTIN_SONG = 4'd3
 )(
     input wire clk, rst_n, audio_rst_n, sample_ce,
+    input wire shift_press,
+    input wire [6:0] panel_press,
+    input wire score_ready,
+    output wire score_valid,
+    output wire [863:0] score_state,
+    output wire shift_on,page_score,
+    output wire [1:0] session_mode,session_state,session_setting,
+    output wire [3:0] session_song,
+    output wire session_test,
+    output wire [11:0] feedback_mask,
+    output wire [1:0] feedback,
+    output reg link_connected,
     input wire bt_rx,
     output wire bt_tx,
 
@@ -20,7 +33,7 @@ module bt_app_link #(
 
     // Physical input to the game and drum pads, before any playback merge.
     input wire [11:0] physical_on,
-    input wire [83:0] effective_key_notes, physical_velocities,
+    input wire [83:0] effective_key_notes, physical_velocities, physical_notes,
 
     // Existing allocator inputs, after any playback merge.
     input wire original_valid,
@@ -98,7 +111,24 @@ module bt_app_link #(
     wire signed [15:0] a0, a1, a2, a3;
     wire [2:0]  arg_cnt;
     wire        parse_ok;
-    wire        cmd_valid;
+    wire parsed_valid;
+    wire handshake=parsed_valid && parse_ok && arg_cnt==0 &&
+        (cmd_code==32'h50494e47 || cmd_code==32'h58500000);
+    wire cmd_valid=parsed_valid && (link_connected || handshake);
+    reg [31:0] millisecond_div;
+    reg [12:0] heartbeat_ms;
+    always @(posedge clk or negedge rst_n)begin
+        if(!rst_n)begin link_connected<=0;millisecond_div<=0;heartbeat_ms<=0;end
+        else begin
+            if(millisecond_div==CLK_HZ/1000-1)begin
+                millisecond_div<=0;
+                if(heartbeat_ms!=0)heartbeat_ms<=heartbeat_ms-1'b1;
+                else link_connected<=0;
+            end else millisecond_div<=millisecond_div+1'b1;
+            // PING / XP is the App handshake and must repeat at least every 5 s.
+            if(handshake)begin link_connected<=1;heartbeat_ms<=HEARTBEAT_TIMEOUT_MS[12:0];end
+        end
+    end
 
     bt_cmd_parse u_parse (
         .clk(clk), .rst_n(rst_n),
@@ -106,7 +136,7 @@ module bt_app_link #(
         .rd_addr(lb_rd_addr), .rd_data(lb_rd_data),
         .cmd_code(cmd_code),
         .a0(a0), .a1(a1), .a2(a2), .a3(a3),
-        .arg_cnt(arg_cnt), .ok(parse_ok), .done(cmd_valid)
+        .arg_cnt(arg_cnt), .ok(parse_ok), .done(parsed_valid)
     );
 
     // ==================================================================
@@ -126,12 +156,12 @@ module bt_app_link #(
     wire load_begin, load_commit;
     localparam [31:0] CMD_SONG = 32'h53000000, CMD_STOP = 32'h58000000;
     wire playback_cmd = (cmd_code == CMD_SONG) || (cmd_code == CMD_STOP);
-    wire game_restricted_cmd = game_running &&
-        (cmd_code == 32'h4B455900 || cmd_code == 32'h4F000000 ||
+    wire game_restricted_cmd = (session_state==1 || session_state==2) &&
+        (cmd_code == 32'h4B455900 ||
          cmd_code == 32'h53420000 || cmd_code == 32'h45000000 ||
          cmd_code == 32'h53450000 || cmd_code == 32'h53410000);
     wire [1:0] performance_mode;
-    assign playback_inhibit = game_running || test_mode || performance_mode != 2'd0;
+    assign playback_inhibit = session_mode != 0 || game_running || test_mode || performance_mode != 2'd0;
     wire playback_blocked = playback_cmd &&
         ((AUTOPLAY_CONTROL_ENABLE == 0) || !audio_rst_n ||
          ((cmd_code == CMD_SONG) && playback_inhibit));
@@ -143,11 +173,17 @@ module bt_app_link #(
     wire drum_valid;
 
     feature_hub #(.REMOTE_DRUM_ENABLE(REMOTE_DRUM_ENABLE)) u_features (
-        .clk(clk), .rst_n(rst_n), .sample_ce(sample_ce), .test_mode(test_mode),
+        .clk(clk), .rst_n(rst_n && audio_rst_n), .sample_ce(sample_ce), .test_mode(test_mode),
+        .shift_press(shift_press),.panel_press(panel_press),.audio_ready(audio_rst_n),
+        .link_connected(link_connected),.score_ready(score_ready),.score_valid(score_valid),
+        .score_state(score_state),.shift_on(shift_on),.page_score(page_score),
+        .session_mode(session_mode),.session_state(session_state),.session_setting(session_setting),
+        .session_song(session_song),.session_test(session_test),
+        .feedback_mask(feedback_mask),.feedback(feedback),
         .playback_running(playback_running),
         .cmd_valid(cmd_valid), .parse_ok(parse_ok), .cmd_code(cmd_code), .arg_count(arg_cnt),
         .a0(a0), .a1(a1), .a2(a2), .a3(a3), .cmd_claim(feature_claim), .cmd_ready(),
-        .physical_on(physical_on), .physical_pad_on(physical_on[2:0]), .effective_key_notes(effective_key_notes), .physical_velocities(physical_velocities),
+        .physical_notes(physical_notes), .physical_on(physical_on), .physical_pad_on(physical_on[2:0]), .effective_key_notes(effective_key_notes), .physical_velocities(physical_velocities),
         .load_begin(load_begin), .load_write(wr_en), .load_commit(load_commit),
         .load_count(a0[7:0]), .load_fpt(a1[15:0]), .load_addr(wr_addr),
         .load_start(wr_data[35:20]), .load_duration(wr_data[19:12]), .load_pitch(wr_data[11:5]),
@@ -276,7 +312,7 @@ module bt_app_link #(
     wire        nm_ack;
 
     bt_note_monitor #(.CLK_HZ(CLK_HZ)) u_mon (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n && link_connected),
         .on(event_valid ? key_on : 12'd0), .off(previous_gate & ~key_gate),
         .notes(key_notes), .vels(key_velocities),
         .req(nm_req), .msg(nm_msg),
@@ -292,7 +328,7 @@ module bt_app_link #(
     bt_status_snapshot #(
         .CLK_HZ(CLK_HZ), .PERIOD_MS(STATE_PERIOD_MS)
     ) u_state (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n && link_connected),
         .tick_pos(playback_tick), .song_sel(playback_song), .run(playback_running),
         .req(st_req), .msg(st_msg),
         .n0(st_n0), .n1(st_n1), .n2(st_n2), .ack(st_ack)
@@ -308,13 +344,13 @@ module bt_app_link #(
     wire       fmt_done;
 
     bt_up_arb #(.N(4)) u_arb (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n && link_connected),
         .src_req(up_req), .src_ack(up_ack), .sel(up_sel),
         .fmt_req(fmt_req), .fmt_done(fmt_done)
     );
 
-    assign ap_ack = up_ack[0];
-    assign wr_ack = up_ack[1];
+    assign ap_ack = up_ack[0] || !link_connected;
+    assign wr_ack = up_ack[1] || !link_connected;
     assign nm_ack = up_ack[2];
     assign st_ack = up_ack[3];
 
@@ -351,7 +387,7 @@ module bt_app_link #(
     wire       fmt_busy;
 
     bt_uplink_fmt u_fmt (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n && link_connected),
         .req(fmt_req), .msg(u_msg), .n0(u_n0), .n1(u_n1), .n2(u_n2),
         .keys(u_keys),
         .out_valid(fmt_valid), .out_data(fmt_data), .out_ready(fmt_ready),
@@ -363,14 +399,14 @@ module bt_app_link #(
     wire s1_ready_unused;
     wire mux_valid, mux_busy; wire [7:0] mux_data; wire mux_ready;
     feature_tx_mux u_feature_mux (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n && link_connected),
         .old_valid(fmt_valid), .old_data(fmt_data), .old_busy(fmt_busy), .old_ready(fmt_ready),
         .feature_valid(feature_valid), .feature_data(feature_data), .feature_busy(feature_busy), .feature_ready(feature_tx_ready),
         .out_valid(mux_valid), .out_data(mux_data), .out_busy(mux_busy), .out_ready(mux_ready)
     );
 
     bt_tx_arb #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) u_txa (
-        .clk(clk), .rst_n(rst_n),
+        .clk(clk), .rst_n(rst_n && link_connected),
         .s0_valid(mux_valid), .s0_data(mux_data),
         .s0_busy(mux_busy), .s0_ready(mux_ready),
         .s1_valid(1'b0), .s1_data(8'd0),
@@ -379,3 +415,4 @@ module bt_app_link #(
     );
 
 endmodule
+

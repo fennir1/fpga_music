@@ -10,6 +10,11 @@ module feature_report (
     input wire preview_valid,
     input wire [15:0] left_ticks,hits,wrong,missed,
     input wire [2:0] fault,
+    input wire [1:0] session_mode,session_state,setting,
+    input wire [3:0] session_song,
+    input wire shift_on,page_score,
+    input wire [15:0] combo,max_combo,
+    input wire [7:0] fail_streak,
     input wire tx_ready,
     output wire tx_valid,
     output reg [7:0] tx_data,
@@ -18,10 +23,10 @@ module feature_report (
     localparam IDLE=0,PREFIX=1,COMMA=2,CALC=3,DIGIT=4,LF=5;
     reg [2:0] state;
     reg [1:0] kind_r,prefix_pos;
-    reg [3:0] field,fields,digit;
+    reg [4:0] field,fields;reg [3:0] digit;
     reg [2:0] place;
     reg started;
-    reg [15:0] values[0:10];
+    reg [15:0] values[0:19];
     reg [15:0] remain,power;
     always @(*) case(place)
         4:power=10000;3:power=1000;2:power=100;1:power=10;default:power=1;
@@ -47,12 +52,16 @@ module feature_report (
         else case(state)
             IDLE:if(request)begin
                 kind_r<=kind;prefix_pos<=0;field<=0;state<=PREFIX;
-                fields<=(kind==0) ? 0 : (kind==1) ? 1 : 11;
+                fields<=(kind==0) ? 0 : (kind==1) ? 1 : 20;
                 values[0]<=(kind==1) ? {12'd0,error} : {15'd0,running};
                 values[1]<={15'd0,finished};values[2]<={8'd0,index};values[3]<={9'd0,target};
                 values[4]<=preview_valid ? {9'd0,preview} : 16'd128;
                 values[5]<=left_ticks;values[6]<=hits;values[7]<=wrong;values[8]<=missed;
                 values[9]<={13'd0,fault};values[10]<={8'd0,count};
+                values[11]<={14'd0,session_mode};values[12]<={14'd0,session_state};
+                values[13]<={12'd0,session_song};values[14]<={15'd0,shift_on};
+                values[15]<={14'd0,setting};values[16]<=combo;values[17]<=max_combo;
+                values[18]<={8'd0,fail_streak};values[19]<={15'd0,page_score};
             end
             PREFIX:if(tx_ready)begin
                 if(prefix_pos==((kind_r==1)?3:2))state<=(fields==0)?LF:COMMA;
@@ -73,3 +82,4 @@ module feature_report (
         endcase
     end
 endmodule
+

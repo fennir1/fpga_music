@@ -2,9 +2,10 @@
 module audio_visualizer #(parameter integer SAMPLE_RATE_HZ=48000,PIXEL_HZ=25625000)(
     input wire audio_clk,audio_rst_n,sample_valid,input wire signed [15:0] sample,input wire signed [15:0] scope_sample,input wire clip_in,
     input wire fft_clk,fft_rst_n,
+    input wire test_active,input wire [6:0] test_pitch,
     input wire xy_valid,input wire signed [15:0] x_sample,y_sample,
     input wire pixel_clk,pixel_rst_n,input wire [11:0] x,y,
-    input wire de,hs,vs,frame_end,guide,input wire [687:0] guide_state,
+    input wire de,hs,vs,frame_end,guide,input wire [863:0] guide_state,
     output wire [23:0] rgb,output wire out_de,out_hs,out_vs);
     wire req,ack,published_bank,read_bank,wr_en,activity;
     wire [18:0] published_stats,display_stats;wire [9:0] wr_addr,rd_addr;
@@ -32,12 +33,12 @@ module audio_visualizer #(parameter integer SAMPLE_RATE_HZ=48000,PIXEL_HZ=256250
         .ack_toggle(ack),.read_bank(read_bank),.trace_valid(trace_valid),.display_stats(display_stats),.data_alive(data_alive));
     // 50 MHz PCM -> held-data handshake -> 100 MHz FFT -> held result
     // handshake -> pixel-domain staging -> commit only at frame_end.
-    wire fft_sample_valid;
+    wire fft_sample_valid;wire [7:0] fft_meta;
     wire signed [15:0] fft_sample;
     wire fft_sample_ready,fft_sample_overrun;
     fft_sample_cdc u_fft_samples (
         .audio_clk(audio_clk), .audio_rst_n(audio_rst_n),
-        .sample_valid(sample_valid), .sample(sample),
+        .sample_valid(sample_valid), .sample(sample),.meta({test_active,test_pitch}),.fft_meta(fft_meta),
         .sample_ready(fft_sample_ready), .overrun(fft_sample_overrun),
         .fft_clk(fft_clk), .fft_rst_n(fft_rst_n),
         .fft_valid(fft_sample_valid), .fft_sample(fft_sample)
@@ -47,6 +48,7 @@ module audio_visualizer #(parameter integer SAMPLE_RATE_HZ=48000,PIXEL_HZ=256250
     fft_spectrum fft (
         .clk(fft_clk), .rst_n(fft_rst_n),
         .sample_valid(fft_sample_valid), .sample(fft_sample),
+        .test_mode(fft_meta[7]),.test_pitch(fft_meta[6:0]),
         .ack_toggle(fft_ack), .result_toggle(fft_req), .result(fft_result)
     );
     fft_result_cdc #(.PIXEL_HZ(PIXEL_HZ)) u_fft_results (
@@ -207,3 +209,4 @@ module hdmi_plot_gain (
         end
     end
 endmodule
+

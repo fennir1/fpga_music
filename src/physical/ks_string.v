@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
-// Original Karplus-Strong arithmetic, separated by registers.
-// Parameters and each arithmetic truncation point are preserved.
+// Karplus-Strong: one shared signed 18x16 multiplier per string.
+// Original states, capture edges and arithmetic truncation points are preserved.
 // At 50 MHz allow >= 16 clocks between sample_ce pulses; actual audio uses
 // >=1041. Delay RAM is not reset; note_on fills every used cell before reading.
 module ks_string #(
@@ -53,21 +53,50 @@ module ks_string #(
     wire signed [16:0] noise_w={noise_s[15],noise_s};
     wire signed [16:0] exc_lp_w={exc_lp[15],exc_lp};
     wire signed [16:0] exc_next=exc_lp_w+((noise_w-exc_lp_w)>>>EXC_LP_SHIFT);
-    // exc_lp is updated before S_EXC_MUL; it holds original exc_next16.
-    wire signed [31:0] exc_prod=exc_lp*$signed({1'b0,amp_reg});
-
     wire signed [16:0] delta_a={a_data[15],a_data};
     wire signed [16:0] delta_b={rdata[15],rdata};
     wire signed [17:0] delta=delta_b-delta_a;
-    wire signed [31:0] interp_prod=delta*$signed({1'b0,frac_reg});
     wire signed [16:0] x_wide=delta_a+(interp_prod_reg>>>FRAC_BITS);
     wire signed [16:0] lp_sum={x_reg[15],x_reg}+{x_prev[15],x_prev};
-    wire signed [31:0] att_product=lp_reg*$signed(atten_frame);
     wire signed [31:0] att_sum=att_prod_reg+$signed({1'b0,att_res});
     wire signed [15:0] lp_out=lp_reg-att_sum_reg[30:15];
     wire [ADDR_W:0] ptr_inc={1'b0,ptr}+1'b1;
     wire wrap=(ptr_inc>={1'b0,n_reg});
     wire is_quiet=(lp_out_reg<QUIET_LEVEL)&&(lp_out_reg > -QUIET_LEVEL);
+
+    // These operations are captured in mutually exclusive FSM states.
+    // Select operands BEFORE the only variable multiply so synthesis does not
+    // build three independent multipliers followed by an output selector.
+    // A covers the original signed 18-bit interpolation difference.
+    // B covers signed attenuation16 and zero-extended fraction/amp values.
+    reg signed [17:0] shared_mul_a;
+    reg signed [15:0] shared_mul_b;
+    always @* begin
+        shared_mul_a=18'sd0;
+        shared_mul_b=16'sd0;
+        case(state)
+            S_EXC_MUL: begin
+                // exc_lp already holds exc_next16 on this capture edge.
+                shared_mul_a={{2{exc_lp[15]}},exc_lp};
+                shared_mul_b={8'd0,amp_reg};
+            end
+            S_INTERP_MUL: begin
+                shared_mul_a=delta;
+                shared_mul_b={{(16-FRAC_BITS){1'b0}},frac_reg};
+            end
+            S_ATT_MUL: begin
+                shared_mul_a={{2{lp_reg[15]}},lp_reg};
+                // Preserve the original $signed(atten_frame), including bit15.
+                shared_mul_b=$signed(atten_frame);
+            end
+            default: begin end
+        endcase
+    end
+    wire signed [33:0] shared_product_full /* synthesis syn_dspstyle="dsp" */;
+    assign shared_product_full=shared_mul_a*shared_mul_b;
+    // The original three products were signed 32-bit wires. Truncate BEFORE
+    // their shifts/additions, exactly as the old RTL did.
+    wire signed [31:0] shared_product=shared_product_full[31:0];
 
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
@@ -96,7 +125,7 @@ module ks_string #(
                         end else begin raddr<=ptr; state<=S_RD0; end
                     end
                     S_EXC_MUL: begin
-                        exc_val_reg<=exc_prod>>>8;
+                        exc_val_reg<=shared_product>>>8;
                         state<=S_EXC_WR;
                     end
                     S_EXC_WR: begin
@@ -112,14 +141,14 @@ module ks_string #(
                     end
                     S_RD1: begin a_data<=rdata; state<=S_INTERP_MUL; end
                     S_INTERP_MUL: begin
-                        interp_prod_reg<=interp_prod;
+                        interp_prod_reg<=shared_product;
                         // Same attenuation decision edge as the old S_WR.
                         atten_frame<=damping_r?ATTEN_RELEASE:ATTEN_DECAY;
                         state<=S_INTERP_ADD;
                     end
                     S_INTERP_ADD: begin x_reg<=x_wide[15:0]; state<=S_LP; end
                     S_LP: begin lp_reg<=lp_sum>>>1; state<=S_ATT_MUL; end
-                    S_ATT_MUL: begin att_prod_reg<=att_product; state<=S_ATT_ADD; end
+                    S_ATT_MUL: begin att_prod_reg<=shared_product; state<=S_ATT_ADD; end
                     S_ATT_ADD: begin att_sum_reg<=att_sum; state<=S_ATT_SUB; end
                     S_ATT_SUB: begin lp_out_reg<=lp_out; state<=S_WR; end
                     S_WR: begin
@@ -148,3 +177,4 @@ module ks_string #(
     end
 `endif
 endmodule
+

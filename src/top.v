@@ -127,6 +127,22 @@ module top #(
     // Sensor and UART continue to run so a failure is visible.
     wire audio_rst_n = rst_n && sensor_ready && !sensor_error;
     assign PA_EN = !audio_rst_n;
+    wire shift_on,shift_press,page_score,bt_link_connected;
+    wire [1:0] session_mode,session_state,session_setting;
+    wire [3:0] session_song;
+    wire session_test;
+    wire [11:0] session_feedback_mask;
+    wire [1:0] session_feedback;
+    wire vibrato_press,autoplay_press;
+    // Declare shared panel/display nets before their first instance connection.
+    // In particular, the score bus must never be inferred as a one-bit wire.
+    wire timbre_press,fx_next_event,fx_bypass_event;
+    wire hdmi_score_valid,hdmi_score_ready;
+    wire [863:0] hdmi_score_state;
+    wire normal_controls=!shift_on && !shift_press;
+    button_event #(.DEBOUNCE_CYCLES(250000),.PRESSED_LEVEL(1'b1)) u_shift_button(
+        .clk(sys_clk),.rst_n(audio_rst_n),.button_in(button_hdmi_s),
+        .held(),.press_event(shift_press),.release_event());
     wire octave_up_press;
     wire octave_down_press;
 
@@ -187,8 +203,8 @@ module top #(
         .at_max(),
         .note_valid(octave_note_valid),
         .range_error(),
-        .up_event(octave_up_press && !bt_game_running && !test_octave_disable),
-        .down_event(octave_down_press && !bt_game_running && !test_octave_disable),
+        .up_event(octave_up_press && normal_controls && !test_octave_disable),
+        .down_event(octave_down_press && normal_controls && !test_octave_disable),
         .ext_set(bt_o_set && !test_octave_disable),
         .ext_value(bt_o_value),
         .note_ids_in(bt_key_table_modified ? bt_key_table_notes : key_notes)
@@ -301,6 +317,19 @@ module top #(
     );
     wire [VOICE_COUNT-1:0] voice_gate, voice_trigger, voice_active;
     wire [VOICE_COUNT*7-1:0] voice_notes, voice_velocities;
+    wire test_input_enabled=!(session_mode==3 && session_state==2);
+    reg test_input_enabled_q,test_mode_q;
+    always @(posedge sys_clk or negedge audio_rst_n)
+        if(!audio_rst_n)begin test_input_enabled_q<=1;test_mode_q<=0;end
+        else begin test_input_enabled_q<=test_input_enabled;test_mode_q<=test_mode;end
+    wire test_input_changed=(test_input_enabled!=test_input_enabled_q)||(test_mode!=test_mode_q);
+    reg [6:0] test_spectrum_pitch;integer test_key;
+    always @(posedge sys_clk or negedge audio_rst_n)
+        if(!audio_rst_n)test_spectrum_pitch<=BASE_NOTE;
+        else if(test_mode && test_input_enabled)
+            for(test_key=11;test_key>=0;test_key=test_key-1)
+                if(velocity_key_on[test_key] || (test_input_changed && velocity_key_gate[test_key]))
+                    test_spectrum_pitch<=key_notes[test_key*7+:7];
     wire [11:0] autoplay_mix_gate, autoplay_mix_on;
     wire [83:0] autoplay_mix_notes, autoplay_mix_velocities;
     wire autoplay_mix_event_valid;
@@ -346,6 +375,14 @@ module top #(
         .LAST_BUILTIN_SONG(4'd5)
     ) u_bt_app (
         .clk(sys_clk), .rst_n(rst_n), .audio_rst_n(audio_rst_n),
+        .shift_press(shift_press),
+        .panel_press({autoplay_press,fx_bypass_event,fx_next_event,octave_down_press,
+                      octave_up_press,vibrato_press,timbre_press}),
+        .score_ready(hdmi_score_ready),.score_valid(hdmi_score_valid),.score_state(hdmi_score_state),
+        .shift_on(shift_on),.page_score(page_score),.session_mode(session_mode),
+        .session_state(session_state),.session_setting(session_setting),.session_song(session_song),
+        .session_test(session_test),.feedback_mask(session_feedback_mask),
+        .feedback(session_feedback),.link_connected(bt_link_connected),
         .sample_ce(sample_ce), .bt_rx(bt_rx), .bt_tx(bt_tx),
 
         .playback_running(led_guide_mode),
@@ -360,7 +397,7 @@ module top #(
         .key_notes(bt_alloc_notes),
         .key_velocities(bt_alloc_velocities),
 
-        .music_sample(mixed_sample),
+        .music_sample(test_mode && session_state==2 ? 16'sd0 : mixed_sample),
         .music_valid(mixed_valid),
         .audio_sample(bt_audio_sample),
         .audio_valid(bt_audio_valid),
@@ -371,6 +408,7 @@ module top #(
 
         .physical_on(velocity_key_on & velocity_note_allowed),
         .physical_velocities(velocity_key_values),
+        .physical_notes(velocity_key_notes),
         .effective_key_notes(octave_key_notes),
 
         .original_valid(autoplay_mix_event_valid),
@@ -405,14 +443,14 @@ module top #(
         .clk(sys_clk),
         .rst_n(audio_rst_n),
         .sample_ce(sample_ce),
-        .button_in(button_autoplay_s),
+        .button_in(button_autoplay_s),.panel_enable(normal_controls),.panel_press(autoplay_press),
 
         // 沿用当前八度和起音压力处理后的手动音符。
-        .key_gate(velocity_key_gate & velocity_note_allowed),
-        .key_on(velocity_key_on & velocity_note_allowed),
-        .key_notes(velocity_key_notes),
+        .key_gate(test_input_enabled ? velocity_key_gate & velocity_note_allowed : 12'd0),
+        .key_on(test_input_enabled ? (velocity_key_on | (test_input_changed ? velocity_key_gate : 12'd0)) & velocity_note_allowed : 12'd0),
+        .key_notes(test_mode ? key_notes : velocity_key_notes),
         .key_velocities(velocity_key_values),
-        .key_event_valid(velocity_event_valid),
+        .key_event_valid(velocity_event_valid || test_input_changed),
 
         .mix_gate(autoplay_mix_gate),
         .mix_on(autoplay_mix_on),
@@ -429,10 +467,14 @@ module top #(
         .song_end(),
         .seq_gate_debug(led_guide_keys),
         .seq_on_debug(),
-        .guide_beat_pos(autoplay_beat)
+        .guide_beat_pos(autoplay_beat),
+        .guide_playing(),
+        .guide_velocities(),
+        .guide_ticks_to_next(),
+        .guide_next_key0(),
+        .guide_next_key1()
     );
 
-    wire timbre_press;
     wire timbre_held;
     wire [2:0] timbre_sel;
     button_event #(
@@ -445,7 +487,7 @@ module top #(
     );
     timbre_control #(.DEFAULT_TIMBRE(3'd0),.ENABLE_GUITAR(1)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
-        .timbre_press(timbre_press), .timbre_sel(timbre_sel),
+        .timbre_press(timbre_press && normal_controls), .timbre_sel(timbre_sel),
         .ext_set(bt_t_set), .ext_value(bt_t_value)
     );
 
@@ -524,19 +566,12 @@ module top #(
         .rst_n(audio_rst_n),
         .button_in(button_vibrato_s),
         .held(vibrato_held),
-        .press_event(),
+        .press_event(vibrato_press),
         .release_event()
     );
 
-    // Same combination as upstream: timbre + vibrato held for 1.5 s.
-    // Normal key press behavior is unchanged; the combo may advance raw timbre.
-    test_mode_control #(.HOLD_CYCLES((CLK_HZ/2)*3)) u_test_mode (
-        .clk(sys_clk), .rst_n(rst_n),
-        .timbre_held(timbre_held), .vibrato_held(vibrato_held),
-        .key_entry_enable(test_mode_key_allowed),
-        .bt_set(test_mode_cmd_set), .bt_value(test_mode_cmd_value),
-        .test_mode(test_mode)
-    );
+    // SHIFT/session controller owns tests; old dual-key entry is removed.
+    assign test_mode=session_test;
     test_mode_policy #(.TEST_TIMBRE(3'd6)) u_test_mode_policy (
         .test_mode(test_mode), .timbre_sel_in(timbre_sel),
         .timbre_sel_out(timbre_sel_engine), .fx_bypass(test_fx_bypass),
@@ -554,7 +589,7 @@ module top #(
         .rst_n(audio_rst_n),
         .sample_in(bt_audio_sample),
         .sample_in_valid(bt_audio_valid),
-        .vibrato_enable((vibrato_held || bt_vibrato) && !test_vibrato_disable),
+        .vibrato_enable(((vibrato_held && normal_controls) || bt_vibrato) && !test_vibrato_disable),
         .sample_in_ready(vibrato_ready),
         .sample_out(vibrato_sample),
         .sample_out_valid(vibrato_valid),
@@ -716,8 +751,6 @@ module top #(
     wire fx_valid;
     wire fx_ready;
     wire [1:0] effect_mode;
-    wire fx_next_event;
-    wire fx_bypass_event;
 
     // Effects-mode key: off -> delay -> reverb -> chorus -> off.
     // AB13 is EX_KEY.1; same wiring as the other keys (internal pull-down,
@@ -760,29 +793,14 @@ module top #(
         .sample_valid(fx_valid),
         .fx_ready(fx_ready),
         .effect_mode(effect_mode),
-        .next_event(fx_next_event),
-        .bypass_toggle(fx_bypass_event),
+        .next_event(fx_next_event && normal_controls),
+        .bypass_toggle(fx_bypass_event && normal_controls),
         .fx_wet_position(expression_wet),
         .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe),
         .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass)
     );
-    wire hdmi_score_valid, hdmi_score_ready;
-    wire [687:0] hdmi_score_state;
 
-    hdmi_twinkle_score u_hdmi_score (
-        .clk(sys_clk),
-        .rst_n(rst_n),
-        .autoplay_playing(led_guide_mode),
-        .autoplay_song(autoplay_song),
-        .autoplay_tick(autoplay_tick),
-        .autoplay_beat(autoplay_beat),
-        .autoplay_keys(led_guide_keys),
-        .octave_offset(lcd_octave_offset),
-        .state_ready(hdmi_score_ready),
-        .state_valid(hdmi_score_valid),
-        .state_data(hdmi_score_state)
-    );
 
     wire signed [15:0] volume_sample_l;
     wire signed [15:0] volume_sample_r;
@@ -798,7 +816,8 @@ module top #(
         .tmds_clk_n(tmds_clk_n),
         .tmds_d_p(tmds_d_p),
         .tmds_d_n(tmds_d_n),
-        .button_hdmi_s(button_hdmi_s),
+        .page_score(page_score),
+        .test_active(test_mode && test_input_enabled),.test_pitch(test_spectrum_pitch),
         .guide_state_valid(hdmi_score_valid),
         .guide_state(hdmi_score_state),
         .guide_state_ready(hdmi_score_ready),
@@ -832,8 +851,9 @@ module top #(
     wire [23:0] strip_status_grb = sensor_error ? 24'h000800 :
         !sensor_ready ? 24'h000008 :
         led_guide_mode ? 24'h000008 : 24'h080000;
-    wire        strip_guide_mode = bt_game_running ? bt_guide_enable    : led_guide_mode;
-    wire [11:0] strip_guide_keys = bt_game_running ? bt_game_guide_keys : led_guide_keys;
+    wire practice_selected=(session_mode==1 || session_mode==2);
+    wire strip_guide_mode=practice_selected || led_guide_mode;
+    wire [11:0] strip_guide_keys = practice_selected ? bt_game_guide_keys : led_guide_keys;
     music_note_strip #(
         .LEDS_PER_KEY(1),
         .TRAIL_PIXELS(0),
@@ -846,7 +866,9 @@ module top #(
         .live_keys(led_sensor_ok ? key_gate : 12'd0),
         .status_grb(strip_status_grb),
         .pin(rgb_out),
-        .game_mode(bt_game_running)
+        .game_mode(session_mode==2),.practice_mode(practice_selected),
+        .feedback_mask(led_sensor_ok && session_state!=2 ? session_feedback_mask : 12'd0),
+        .feedback(session_feedback)
     );
         music_lcd_status #(
             .CLK_HZ(CLK_HZ),
@@ -864,7 +886,7 @@ module top #(
             .timbre_sel(timbre_sel_engine),
             .octave_offset(test_octave_disable ? 8'sd0 : lcd_octave_offset),
             .effect_mode(effect_mode),
-            .vibrato_held(vibrato_held),
+            .vibrato_held(vibrato_held && normal_controls),
             .bend_q15(expression_bend_q15),
             .voice_active(voice_active),
             .auto_play(1'b0),
@@ -914,5 +936,6 @@ module top #(
     end
 `endif
 endmodule
+
 
 

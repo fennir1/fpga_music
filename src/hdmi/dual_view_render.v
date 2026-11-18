@@ -1,12 +1,13 @@
 `timescale 1ns/1ps
 // One shared text pipeline and aligned margins; both scenes have three-clock latency.
 (* syn_dspstyle="logic" *) module dual_view_render #(parameter integer PIXEL_HZ=25625000)(
- input wire clk,rst_n,input wire [11:0] x,y,input wire de,guide,input wire [687:0] s,
+ input wire clk,rst_n,input wire [11:0] x,y,input wire de,guide,input wire [863:0] s,
  input wire read_bank,trace_valid,data_alive,input wire [31:0] rd_data,
  output wire [9:0] rd_addr,output wire rd_en,input wire [255:0] fft_heights,input wire fft_alive,
  input wire xy_bank,xy_valid,xy_alive,xy_rd_data,output wire [14:0] xy_rd_addr,output wire xy_rd_en,
  output reg [23:0] rgb);
  localparam DARK=24'h0d1722,LIGHT=24'hf4f5f3,GREEN=24'h267d6a,SELECT=24'he0ebe3;
+ wire test_spectrum_view=(s[689:688]==3 && s[691:690]!=0);
  reg [11:0] px,py;reg d1,g1;
  wire [28:0] xmap;
  wire [11:0] xx=x-12'd758,yy=y-12'd378;
@@ -29,6 +30,8 @@
  reg [31:0] timer;
  always @(posedge clk or negedge rst_n)if(!rst_n)timer<=0;
  else if(timer==PIXEL_HZ-1)timer<=0;else timer<=timer+1'b1;
+ wire [15:0] shown_index=s[791:784]==0?16'd0:{8'd0,s[783:776]}+16'd1;
+ wire [11:0] status_y=guide?12'd76:12'd64;
  reg [63:0] text;reg [11:0] tx,ty,evx;reg signed [12:0] evy,ny;
  reg [11:0] text_x;
  reg signed [13:0] dx,dy;reg [3:0] len,ci;reg rr;
@@ -63,6 +66,10 @@
  endfunction
  function sharp;input [6:0] p;begin case(p%12)1,3,6,8,10:sharp=1;default:sharp=0;endcase end endfunction
  function [7:0] digit;input [15:0] value;begin digit=8'd48+value%10;end endfunction
+ function [31:0] decimal4;
+  input [15:0] value;
+  begin decimal4={digit(value/16'd1000),digit(value/16'd100),digit(value/16'd10),digit(value)};end
+ endfunction
  // State changes at frame boundary. Geometry settles during the title area,
  // well before the first staff pixel, without adding pixel-path latency.
  always @(posedge clk or negedge rst_n)if(!rst_n)begin
@@ -71,14 +78,14 @@
  end else begin
   for(j=0;j<16;j=j+1)begin
    prepare_event=s[j*36+:36];relative_tick=$signed({1'b0,prepare_event[35:20]})-$signed({1'b0,s[687:672]});
-   local_tick=relative_tick-(relative_tick>=384?384:0);
+   local_tick=relative_tick;
    // Only product bits [15:4] contribute to the 12-bit pixel coordinate.
    note_tick_product=local_tick[15:0]*16'd35;
-   note_x[j]<=12'd138+note_tick_product[15:4];
+   note_x[j]<=12'd138+(j%8)*12'd102;
    note_dia[j]<=dia(prepare_event[11:5]);
-   note_y[j]<=(relative_tick>=384?13'sd326:13'sd190)-dia(prepare_event[11:5])*13'sd6;
+   note_y[j]<=(j>=8?13'sd350:13'sd214)-dia(prepare_event[11:5])*13'sd6;
    note_duration[j]<=prepare_event[19:12];note_sharp[j]<=sharp(prepare_event[11:5]);
-   note_on[j]<=s[576+j]&&relative_tick>=0&&relative_tick<768;note_row[j]<=relative_tick>=384;
+   note_on[j]<=s[576+j];note_row[j]<=j>=8;
    note_selected_mask[j]<=s[662]&&s[595:592]==j;
   end
  end
@@ -92,15 +99,15 @@
   if(guide)begin
    // Full-width staff area above the twelve target slots.
    if(x>=44&&x<980)begin
-    for(k=0;k<5;k=k+1)if(y==130+k*12||y==266+k*12)base=24'ha7b3a4;
-    if((x==548||x==979)&&((y>=130&&y<=178)||(y>=266&&y<=314)))base=24'hb8c2b6;
+    for(k=0;k<5;k=k+1)if(y==154+k*12||y==290+k*12)base=24'ha7b3a4;
+    if((x==548||x==979)&&((y>=154&&y<=202)||(y>=290&&y<=338)))base=24'hb8c2b6;
    end
    for(i=0;i<16;i=i+1)begin
     ev=0;ev[19:12]=note_duration[i];note_visible=note_on[i];rr=note_row[i];
     evx=note_x[i];diatonic=note_dia[i];evy=note_y[i];
-    note_selected=note_selected_mask[i];note_color=note_selected?GREEN:24'h344330;
-    if(note_visible&&evy>=100&&evy<=365)begin
-     if(note_selected&&x>=evx-16&&x<evx+17&&y>=(rr?260:124)&&y<(rr?350:214))begin
+    note_selected=note_selected_mask[i];note_color=note_selected?(s[689:688]==2?24'he28622:GREEN):24'h344330;
+    if(note_visible&&evy>=106&&evy<=385)begin
+     if(note_selected&&x>=evx-16&&x<evx+17&&y>=(rr?284:148)&&y<(rr?374:238))begin
       selection_hit=1;if(x==evx)current_line_hit=1;
      end
      dx=$signed({1'b0,x})-evx;dy=$signed({1'b0,y})-evy;
@@ -110,7 +117,7 @@
      if(stem)mark=1;
      if(ev[19:12]<48&&diatonic<6&&x>evx+6&&x<evx+16&&y>=evy-30&&y<evy-26+(x-evx-7)/2)mark=1;
      for(k=-5;k<=10;k=k+1)begin
-      ny=(rr?13'sd266:13'sd130)+$signed(k[12:0])*13'sd12;
+      ny=(rr?13'sd290:13'sd154)+$signed(k[12:0])*13'sd12;
       if((k<0&&evy<=ny)||(k>4&&evy>=ny))if(y==ny&&x>=evx-11&&x<=evx+11)mark=1;
      end
      if(note_sharp[i]&&x>=evx-24&&x<evx-8&&y>=evy-10&&y<evy+10)
@@ -120,14 +127,16 @@
    end
    if(selection_hit)base=SELECT;
    if(regular_hit)base=24'h344330;
-   if(current_hit||current_line_hit)base=GREEN;
+   if(current_hit||current_line_hit)base=s[689:688]==2?24'he28622:GREEN;
    if(y==390&&x>=28&&x<996)base=24'hdce1dc;
    if(x==896&&y>=410&&y<574)base=24'hdce1dc;
    // Dynamic title belongs to the upstream song identifier.
    if(x>=200&&x<328&&y>=26&&y<50)begin tx=200;ty=26;case(s[644:641])
     0:begin text=24'h88898a;len=3;end 1:begin text=24'h868787;len=3;end
     2:begin text=16'h8b8c;len=2;end 3:begin text=32'h8d8e8f90;len=4;end
-    default:begin text=32'h91929394;len=4;end endcase end
+    4:begin text="EXODUS";len=6;end
+    5:begin text="TONIGHT";len=7;end
+    default:begin text="CUSTOM";len=6;end endcase end
    if(x>=916&&x<980&&y>=433&&y<457)begin
     tx=916;ty=433;len=1;text=48+s[611:608];
     if(s[662]&&s[615:612]!=s[611:608])begin text=s[615:612]>s[611:608]?"+":"-";ink=GREEN;if(timer>=PIXEL_HZ/2)len=0;end
@@ -153,6 +162,74 @@
     if(x==848||y==468)base=24'h40525f;
    end
   end
+  if(guide&&x>=28&&x<190&&y>=26&&y<50)begin
+   tx=28;ty=26;cw=16;text=s[689:688]==2?"GAME":"GUIDE";len=s[689:688]==2?4:5;
+  end
+  if(guide&&x>=400&&x<528&&y>=26&&y<50)begin
+   tx=400;ty=26;cw=16;len=6;
+   text={"NOTE",digit(s[s[595:592]*36+5+:7]/7'd10),digit({9'd0,s[s[595:592]*36+5+:7]})};
+  end
+  if(guide&&x>=600&&x<728&&y>=26&&y<50)begin
+   tx=600;ty=26;cw=16;len=7;
+   text={digit(shown_index/16'd100),digit(shown_index/16'd10),digit(shown_index),
+      "/",digit({8'd0,s[791:784]}/16'd100),digit({8'd0,s[791:784]}/16'd10),digit({8'd0,s[791:784]})};
+  end
+  if(!guide && test_spectrum_view && x>=200&&x<630&&y>=342&&y<366)begin
+   tx=200;ty=342;len=8;text="PART1-32";
+  end
+  if(!guide && test_spectrum_view && y>=550&&y<574)begin
+   ty=550;
+   if(x>=70&&x<86)begin tx=70;len=1;text="1";end
+   if(x>=192&&x<208)begin tx=192;len=1;text="8";end
+   if(x>=325&&x<357)begin tx=325;len=2;text="16";end
+   if(x>=465&&x<497)begin tx=465;len=2;text="24";end
+   if(x>=596&&x<628)begin tx=596;len=2;text="32";end
+  end
+  // Quarter-note phase, driven by the same fixed transport as the judge.
+  if(guide&&s[689:688]==2&&s[661]&&y>=108&&y<112&&x>=70&&x<70+s[640:635]*18)base=24'he28622;
+  // Shared status is visible on monitor and score pages, including SHIFT.
+  if(y>=status_y&&y<status_y+12'd24)begin
+   if(x>=32&&x<176)begin tx=32;ty=status_y;cw=16;
+    case(s[689:688])
+     0:begin text=0;len=0;end 1:begin text="GUIDE";len=5;end
+     2:begin text="GAME";len=4;end default:begin text="TEST32";len=6;end
+    endcase
+   end
+   if(s[689:688]!=0 && x>=200&&x<344)begin tx=200;ty=status_y;cw=16;
+    case(s[691:690])
+     0:begin text=s[689:688]==3?"START":"READY";len=5;end
+     1:begin text=s[689:688]==3?"PRESSKEY":"RUNNING";len=s[689:688]==3?8:7;end
+     2:begin text="PAUSED";len=6;end default:begin text="RESULT";len=6;end
+    endcase
+   end
+   if((s[689:688]==1 || s[689:688]==2) && x>=376&&x<520)begin tx=376;ty=status_y;cw=16;
+    if(s[802:800]!=0)begin text="FAILED";len=6;ink=24'hd84536;end
+    else case(s[804:803])
+     1:begin text="HIT";len=3;ink=GREEN;end
+     2:begin text="WRONG";len=5;ink=24'hd84536;end
+     3:begin text="MISS";len=4;ink=24'hd84536;end
+     default:begin text=0;len=0;end
+    endcase
+   end
+   if((s[689:688]==1 || s[689:688]==2) && x>=550&&x<678)begin tx=550;ty=status_y;cw=16;len=7;
+    text={"LEVEL ",8'd49+{6'd0,s[695:694]}};
+   end
+   if(x>=710&&x<806)begin tx=710;ty=status_y;cw=16;len=6;
+    text=s[805]?"APP ON":"APP --";
+   end
+   if(x>=816&&x<976)begin tx=816;ty=status_y;cw=16;
+    text=s[693]?"SHIFT ON":"SHIFT --";len=8;
+   end
+  end
+  if(guide&&y>=560&&y<584&&x>=32&&x<816)begin
+   ty=560;cw=16;
+   if(x>=32&&x<160)begin tx=32;text={"HIT ",decimal4(s[711:696])};len=8;end
+   if(x>=192&&x<336)begin tx=192;text={"COM ",decimal4(s[759:744])};len=8;end
+   if(x>=352&&x<496)begin tx=352;text={"MAX ",decimal4(s[775:760])};len=8;end
+   if(x>=512&&x<656)begin tx=512;text={"ERR ",decimal4(s[727:712])};len=8;end
+   if(x>=672&&x<816)begin tx=672;text={"MISS",decimal4(s[743:728])};len=8;end
+  end
+  if(s[693]&&y>=588&&y<600&&x>=32&&x<992)base=24'hd0a72c;
   if(len>0&&x>=tx&&x<tx+{len,4'b0}&&y>=ty&&y<ty+12'd24)begin
    text_x=x-tx;ci=text_x[7:4];code=text[{(len-4'd1-ci),3'b0}+:8];
    gx=text_x[3:0];gy=y[4:0]-ty[4:0];text_on=1;
@@ -175,7 +252,8 @@
    if(fft_alive&&px2>=70&&px2<630&&py2>=378&&py2<526&&py2>=526-(height2>>8)&&gap2)paint=24'h6c9fff;
    if(xy_valid&&xy_alive&&px2>=758&&px2<938&&py2>=378&&py2<558&&xy2)paint=24'heccb81;
   end
-  if(static2)paint=g2?(key_text?24'hffffff:py2<66?24'h28332f:24'h6e7971):(py2<66?24'he0e9ee:24'h9cabb7);
+  if(static2 && !(g2&&px2>=28&&px2<190&&py2<66) &&
+     !(!g2&&test_spectrum_view&&py2>=540&&px2>=70&&px2<640))paint=g2?(key_text?24'hffffff:py2<66?24'h28332f:24'h6e7971):(py2<66?24'he0e9ee:24'h9cabb7);
   if(glyph2)paint=ink2;
   if(!d2)paint=0;
  end
@@ -187,3 +265,4 @@
   key2<=s[662]&&|(s[607:596]&xmap[11:0]);dark2<=|xmap[11:0];gap2<=g1?xmap[12]:xmap[19];xy2<=xy_rd_data;height2<=fh*16'd198;
  end
 endmodule
+

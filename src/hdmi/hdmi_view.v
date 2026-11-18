@@ -38,9 +38,10 @@ module hdmi_view #(
     input  wire signed [15:0] sample_r,
 
     // New ports. Tie state_valid low until the upstream score source is ready.
-    input wire button_hdmi_s,
+    input wire page_score,
+    input wire test_active,input wire [6:0] test_pitch,
     input wire guide_state_valid,
-    input wire [687:0] guide_state,
+    input wire [863:0] guide_state,
     output wire guide_state_ready,
     output wire guide_mode,
 
@@ -104,39 +105,20 @@ module hdmi_view #(
     // ------------------------------------------------------------------
     // 音频观测口
     // ------------------------------------------------------------------
-    // Screen selection/state transfer. Starts in monitor mode.
-    wire press_event;
-    hdmi_button_event #(.STABLE_CYCLES(BUTTON_DEBOUNCE_CYCLES),
-        .ACTIVE_LEVEL(BUTTON_ACTIVE_LEVEL)) u_screen_button(
-        .clk(sys_clk),.rst_n(observer_rst_n),.button(button_hdmi_s),
-        .press_event(press_event));
-    localparam [687:0] DEFAULT_GUIDE=
-        (688'd4<<608)|(688'd4<<612)|(688'd120<<645);
-    reg requested_guide,mode_pending;
-    reg [687:0] saved_guide;
+    // Page request is owned by the session controller, not a second button FSM.
+    localparam [863:0] DEFAULT_GUIDE=(864'd4<<608)|(864'd4<<612)|(864'd120<<645);
+    reg [863:0] saved_guide;
     wire state_link_ready;
-    wire [688:0] active_state;
-    wire send_state=guide_state_valid||mode_pending||press_event;
-    wire [688:0] new_state={
-        guide_state_valid?guide_state:saved_guide,requested_guide^press_event};
-    assign guide_state_ready=state_link_ready&&observer_rst_n;
-    // sys_clk-domain requested mode; display commits it at frame end.
-    assign guide_mode=requested_guide;
+    wire [864:0] active_state;
+    assign guide_state_ready=state_link_ready && observer_rst_n;
+    assign guide_mode=page_score;
     always @(posedge sys_clk or negedge observer_rst_n)begin
-        if(!observer_rst_n)begin
-            requested_guide<=0;mode_pending<=0;saved_guide<=DEFAULT_GUIDE;
-        end else begin
-            if(guide_state_valid&&guide_state_ready)saved_guide<=guide_state;
-            if(send_state&&state_link_ready)mode_pending<=0;
-            if(press_event)begin
-                requested_guide<=!requested_guide;
-                if(!state_link_ready)mode_pending<=1;
-            end
-        end
+        if(!observer_rst_n)saved_guide<=DEFAULT_GUIDE;
+        else if(guide_state_valid && guide_state_ready)saved_guide<=guide_state;
     end
-    hdmi_state_link #(.WIDTH(689),.DEFAULT({DEFAULT_GUIDE,1'b0})) u_guide_link(
-        .a_clk(sys_clk),.a_rst_n(observer_rst_n),.a_valid(send_state),
-        .a_data(new_state),.a_ready(state_link_ready),
+    hdmi_state_link #(.WIDTH(865),.DEFAULT({DEFAULT_GUIDE,1'b0})) u_guide_link(
+        .a_clk(sys_clk),.a_rst_n(observer_rst_n),.a_valid(observer_rst_n),
+        .a_data({guide_state_valid?guide_state:saved_guide,page_score}),.a_ready(state_link_ready),
         .b_clk(pix_clk),.b_rst_n(pix_rst_n),.b_commit(frame_end),.b_data(active_state));
 
     wire signed [16:0] mono_sum    = sample_l + sample_r;  // 17 位，不溢出
@@ -153,11 +135,12 @@ module hdmi_view #(
     ) u_display (
         .audio_clk(sys_clk), .audio_rst_n(observer_rst_n),
         .fft_clk(fft_clk), .fft_rst_n(fft_rst_n),
+        .test_active(test_active),.test_pitch(test_pitch),
         .sample_valid(sample_valid), .sample(sample_mono), .scope_sample(sample_l), .clip_in(1'b0),
         .xy_valid(sample_valid), .x_sample(sample_l), .y_sample(sample_r),
         .pixel_clk(pix_clk), .pixel_rst_n(pix_rst_n),
         .x(x), .y(y), .de(de), .hs(hs), .vs(vs), .frame_end(frame_end),
-        .guide(active_state[0]), .guide_state(active_state[688:1]),
+        .guide(active_state[0]), .guide_state(active_state[864:1]),
         .rgb(rgb), .out_de(out_de), .out_hs(out_hs), .out_vs(out_vs)
     );
 
@@ -175,3 +158,4 @@ module hdmi_view #(
     );
 
 endmodule
+

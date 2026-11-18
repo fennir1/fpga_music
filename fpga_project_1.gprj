@@ -53,6 +53,7 @@
         <File path="src/controls/mpr121_ctrl.v" type="file.verilog" enable="1"/>
         <File path="src/controls/note_event_fifo.v" type="file.verilog" enable="1"/>
         <File path="src/controls/octave_control.v" type="file.verilog" enable="1"/>
+        <File path="src/controls/session_control.v" type="file.verilog" enable="1"/>
         <File path="src/controls/slider_controls.v" type="file.verilog" enable="1"/>
         <File path="src/controls/timbre_control.v" type="file.verilog" enable="1"/>
         <File path="src/controls/volume_control.v" type="file.verilog" enable="1"/>
@@ -68,6 +69,7 @@
         <File path="src/features/game_song_bank.v" type="file.verilog" enable="1"/>
         <File path="src/features/game_song_rom.v" type="file.verilog" enable="1"/>
         <File path="src/features/performance_router.v" type="file.verilog" enable="1"/>
+        <File path="src/features/practice_song_rom.v" type="file.verilog" enable="1"/>
         <File path="src/features/remote_note_bank.v" type="file.verilog" enable="1"/>
         <File path="src/fx/allpass_diff.v" type="file.verilog" enable="1"/>
         <File path="src/fx/audio_chorus_v2.v" type="file.verilog" enable="1"/>
@@ -83,6 +85,7 @@
         <File path="src/hdmi/audio_visualizer.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/dual_view_render.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_hann_rom.v" type="file.verilog" enable="1"/>
+        <File path="src/hdmi/fft_partial_bins.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_pll_100m.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_result_cdc.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/fft_sample_cdc.v" type="file.verilog" enable="1"/>
@@ -92,6 +95,7 @@
         <File path="src/hdmi/hdmi_button_event.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_guide_pack.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_pll.v" type="file.verilog" enable="1"/>
+        <File path="src/hdmi/hdmi_practice_score.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_state_link.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_twinkle_score.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_view.v" type="file.verilog" enable="1"/>

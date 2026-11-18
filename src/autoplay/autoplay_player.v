@@ -9,7 +9,8 @@ module autoplay_player #(
     parameter PRESSED_LEVEL=1'b1,
     parameter integer LOOP_ENABLE=0
 )(
-    input wire clk,rst_n,sample_ce,button_in,
+    input wire clk,rst_n,sample_ce,button_in,panel_enable,
+    output wire panel_press,
     input wire [11:0] key_gate,key_on,
     input wire [83:0] key_notes,key_velocities,
     input wire key_event_valid,
@@ -37,6 +38,7 @@ module autoplay_player #(
         .clk(clk),.rst_n(rst_n),.button_in(button_in),
         .held(held),.press_event(press_event),.release_event(release_event)
     );
+    assign panel_press=press_event;
     reg [HOLD_W-1:0] hold_count;
     reg long_handled,restart,song_end_d;
     wire playback_blocked=(playback_inhibit===1'b1);
@@ -46,7 +48,8 @@ module autoplay_player #(
         end else begin
             restart<=0;song_end_d<=song_end;
             if(song_end && !song_end_d && LOOP_ENABLE==0) playing<=0;
-            if(!held) begin
+            if(!panel_enable)begin hold_count<=0;long_handled<=1;end
+            else if(!held) begin
                 hold_count<=0;
                 if(release_event) begin
                     if(!long_handled && !playback_blocked) begin
@@ -133,3 +136,4 @@ module autoplay_player #(
     end
 `endif
 endmodule
+

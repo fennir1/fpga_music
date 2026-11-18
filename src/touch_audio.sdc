@@ -22,9 +22,9 @@ set_false_path -to [get_pins {*hb_meta*/D}]
 set_false_path -from [get_clocks {sys_clk}] -to [get_pins {*link/read_bank*/D}]
 set_false_path -from [get_clocks {sys_clk}] -to [get_pins {*xy_link/read_bank*/D}]
 
-# New independent HDMI screen button: button_hdmi_s, F19.
-# Cut only its first-stage input; debounce and the second stage remain timed.
-set_false_path -to [get_pins {*u_screen_button/button_meta*/D}]
+# Former HDMI key is now SHIFT (same F19 pin).
+# Cut only the new button filter first synchronizer D; keep later stages timed.
+set_false_path -to [get_pins {*u_shift_button/u_filter/meta*/D}]
 
 
 # Bundled FFT sample payload: held from request through acknowledgement.
@@ -41,3 +41,7 @@ set_false_path -from [get_clocks {sys_clk}] -to [get_pins {*u_fft_samples/fft_sa
 set_max_delay -from [get_clocks {fft_clk}] -to [get_pins {*u_fft_results/result_hold*/D}] 30.000
 # Same held-payload protocol in the reverse direction. Do not remove -hold.
 set_false_path -from [get_clocks {fft_clk}] -to [get_pins {*u_fft_results/result_hold*/D}] -hold
+
+set_max_delay -from [get_clocks {sys_clk}] -to [get_pins {*u_fft_samples/fft_meta*/D}] 20.000
+set_false_path -from [get_clocks {sys_clk}] -to [get_pins {*u_fft_samples/fft_meta*/D}] -hold
+
