@@ -902,7 +902,7 @@ module top #(
             .region_done(),
             .updates()
         );
-    music_status_report #(.CLK_HZ(CLK_HZ), .EXTENDED_DIAG(1)) u_report (
+    music_status_report #(.CLK_HZ(CLK_HZ), .EXTENDED_DIAG(0)) u_report (
         .clk(sys_clk), .rst_n(rst_n),
         .ready(sensor_ready), .error(sensor_error),
         .error_code(sensor_error_code), .touch(touch_state),

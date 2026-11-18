@@ -208,7 +208,7 @@ module game_core #(parameter integer FAIL_LIMIT=5,parameter integer EVENT_FIFO_D
    now_sample<=0;index<=0;running<=0;finished<=0;tick<=0;hits<=0;wrong<=0;missed<=0;
    combo<=0;max_combo<=0;fail_streak<=0;hit_pulse<=0;wrong_pulse<=0;miss_pulse<=0;
    fault<=0;active_mode<=0;sample_count<=0;fpt<=500;count_latched<=0;
-   beat_pos<=0;window_samples<=4800;previous_due<=0;have_previous<=0;
+   beat_pos<=0;window_samples <= 32'd14400;previous_due<=0;have_previous<=0;
    feedback_mask<=0;feedback<=0;feedback_left<=0;
   end else begin
    hit_pulse<=0;wrong_pulse<=0;miss_pulse<=0;
@@ -224,7 +224,9 @@ module game_core #(parameter integer FAIL_LIMIT=5,parameter integer EVENT_FIFO_D
     combo<=0;max_combo<=0;fail_streak<=0;finished<=0;beat_pos<=0;
     active_mode<=mode;have_previous<=0;count_latched<=song_count;
     fpt<=mode?song_fpt:setting==0?song_fpt+(song_fpt>>1):setting==2?song_fpt-(song_fpt>>2):song_fpt;
-    window_samples<=setting==0?7200:setting==2?3840:4800;
+    window_samples <= setting==0 ? 32'd19200 :
+                  setting==2 ? 32'd9600 :
+                               32'd14400;
     fault<=(song_count==0||song_fpt==0)?1:0;running<=song_count!=0&&song_fpt!=0;
     feedback<=0;feedback_mask<=0;feedback_left<=0;
    end else if(running&&!paused)begin
