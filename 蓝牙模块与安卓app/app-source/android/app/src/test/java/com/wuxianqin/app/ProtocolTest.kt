@@ -8,12 +8,12 @@ class ProtocolTest {
         listOf("PING", "VER", "X").forEach { assertEquals("$it\n", Command.of(it).encode()) }
         val ranges = mapOf("T" to listOf(0,1,2,3,4,5,7), "V" to listOf(0,96,127),
             "O" to listOf(-2,0,2), "F" to listOf(0,1,2,3), "B" to listOf(0,1),
-            "M" to listOf(0,1), "L" to listOf(0,1), "S" to listOf(0,1,2,3,8))
+            "M" to listOf(0,1), "L" to listOf(0,1), "S" to listOf(0,1,2,3,4,5,8))
         ranges.forEach { (name, values) -> values.forEach {
             assertEquals("$name,$it\n", Command.of(name, it).encode())
         } }
         listOf("T" to 6, "V" to 128, "O" to -3, "F" to 4, "B" to 2,
-            "M" to -1, "L" to 2, "S" to 4, "V" to 65536).forEach { (name, value) ->
+            "M" to -1, "L" to 2, "S" to 6, "V" to 65536).forEach { (name, value) ->
             assertThrows(IllegalArgumentException::class.java) { Command.of(name, value) }
         }
         assertThrows(IllegalArgumentException::class.java) { Command.of("G") }

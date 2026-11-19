@@ -64,7 +64,15 @@ module bt_app_link #(
     output wire playback_set,
     output wire playback_run,
     output wire [3:0] playback_select,
-    output wire playback_inhibit
+    output wire playback_inhibit,
+
+    // ---- 下载槽写口与头部：转给 autoplay_player 里的下载音序器 ----
+    output wire        dl_wr_en,
+    output wire [7:0]  dl_wr_addr,
+    output wire [35:0] dl_wr_data,
+    output wire        dl_valid,
+    output wire [7:0]  dl_events,
+    output wire [15:0] dl_fpt
 );
 
     // ==================================================================
@@ -120,6 +128,18 @@ module bt_app_link #(
     wire [7:0]  wr_addr;
     wire [35:0] wr_data;
 
+    // 下载槽头部与写口（原来这四根是悬空的）
+    wire        w_dl_valid;
+    wire [7:0]  w_dl_events;
+    wire [15:0] w_dl_fpt, w_dl_length;
+
+    assign dl_wr_en   = wr_en;
+    assign dl_wr_addr = wr_addr;
+    assign dl_wr_data = wr_data;
+    assign dl_valid   = w_dl_valid;
+    assign dl_events  = w_dl_events;
+    assign dl_fpt     = w_dl_fpt;
+
     wire        wr_req;
     wire [3:0]  wr_msg;
     wire [23:0] wr_n0;
@@ -174,7 +194,8 @@ module bt_app_link #(
         .arg_cnt(arg_cnt), .ok(parse_ok),
         .load_begin(load_begin), .load_commit(load_commit),
         .wr_en(wr_en), .wr_addr(wr_addr), .wr_data(wr_data),
-        .dl_valid(), .dl_events(), .dl_fpt(), .dl_length(),
+        .dl_valid(w_dl_valid), .dl_events(w_dl_events), .dl_fpt(w_dl_fpt),
+        .dl_length(w_dl_length),
         .reply_req(wr_req), .reply_msg(wr_msg), .reply_n0(wr_n0),
         .reply_ack(wr_ack)
     );
@@ -191,15 +212,18 @@ module bt_app_link #(
 
     wire b_set, b_val, m_set, m_val, l_set, l_val;
 
+    wire [3:0] apply_select;
+    wire       apply_run, apply_set;
+
     bt_cmd_apply #(.LAST_BUILTIN_SONG(LAST_BUILTIN_SONG)) u_apply (
         .clk(clk), .rst_n(rst_n),
         .cmd_valid(cmd_valid && !feature_claim), .blocked_cmd(blocked_cmd), .song_end(1'b0), .cmd_code(cmd_code),
         .a0(a0), .a1(a1),
         .ok(parse_ok), .arg_cnt(arg_cnt),
         .ovf_pulse(line_ovf),
-        .song_sel(playback_select), .run(playback_run), .restart(playback_set),
+        .song_sel(apply_select), .run(apply_run), .restart(apply_set),
         .local_song_next(1'b0), .local_play_toggle(1'b0),
-        .dl_valid(1'b0),
+        .dl_valid(w_dl_valid),
         .kt_wr_en(kt_wr_en), .kt_idx(kt_idx), .kt_pitch(kt_pitch),
         .kt_notes(kt_notes_w),
         .t_set(t_set), .t_val(t_val),
@@ -212,6 +236,16 @@ module bt_app_link #(
         .reply_req(ap_req), .reply_msg(ap_msg), .reply_n0(ap_n0),
         .reply_ack(ap_ack)
     );
+
+    // SB 到达的那一拍先停播放，避免音序器一边读旧 RAM 一边被覆盖。
+    // 只打一拍：下载失败/中断后不会永久锁住播放，用户可以继续弹内置曲。
+    // 用命令本身而不是会话上升沿，掉线后会话标志卡住也不会漏掉下一次 SB。
+    wire dl_stop_cmd = cmd_valid && (cmd_code == 32'h53420000) &&
+                       !feature_claim && !blocked_cmd;
+
+    assign playback_select = apply_select;
+    assign playback_run    = apply_run & ~dl_stop_cmd;
+    assign playback_set    = apply_set | dl_stop_cmd;
 
     // ---- 键位表 ----
     bt_key_table #(.BASE_NOTE(BASE_NOTE)) u_keytab (

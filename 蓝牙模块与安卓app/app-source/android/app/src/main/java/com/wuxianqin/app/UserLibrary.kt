@@ -85,7 +85,7 @@ object TakeArchive {
         takes.forEach { t ->
             require(t.id.length in 1..80 && t.name.trim().length in 1..60 && t.label.length<=200 && t.createdAt>=0)
             require(t.notes.size in 1..255)
-            t.notes.forEach { require(it.pitch in 0..127 && it.velocity in 0..31 && it.startMs in 0..86400000L && it.durationMs in 1..86400000L) }
+            t.notes.forEach { require(it.pitch in 0..127 && it.velocity in 0..127 && it.startMs in 0..86400000L && it.durationMs in 1..86400000L) }
         }
     }
     fun rename(takes:List<SavedTake>,id:String,name:String):List<SavedTake> {

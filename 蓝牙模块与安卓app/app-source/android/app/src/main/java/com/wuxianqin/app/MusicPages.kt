@@ -16,6 +16,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
+internal fun TransferPanel(state: AppState) {
+    val playing = state.board?.running == true && state.board?.song == 8
+    val t = state.transfer
+    Panel("下载与播放状态") {
+        Text("手机已保存：草稿「${state.draft.name}」· 录音 ${state.takes.size} 份")
+        Text(when {
+            playing -> "正在琴上播放 · 下载槽 8 · tick ${state.board?.tick ?: 0}"
+            t.phase == TransferPhase.SENDING -> "正在发送 ${t.sent}/${t.total}"
+            t.phase == TransferPhase.RECEIVED -> "设备接收完成：${t.total} 个事件；尚未在琴上播放"
+            t.phase == TransferPhase.FAILED -> "发送失败：${t.message}"
+            state.downloadedSong != null -> "本次已下载：${state.downloadedSong?.name ?: ""}；尚未在琴上播放"
+            else -> "尚未下载"
+        })
+        if (t.phase == TransferPhase.FAILED)
+            Text("下一步：重新连接后整首重传；本地保存的曲谱/录音不会丢。",style=MaterialTheme.typography.bodySmall)
+        Text("手机保存 ≠ 设备接收 ≠ 琴上播放，三者分开显示。",style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
 internal fun SongPage(state: AppState, vm: AppViewModel) {
     var index by rememberSaveable { mutableIntStateOf(0) }
     var bpm by rememberSaveable { mutableStateOf("100") }
@@ -23,6 +43,7 @@ internal fun SongPage(state: AppState, vm: AppViewModel) {
     val enabled=state.link==Link.READY && !state.busy && !state.recording
     PlaybackAssistPanel(state,vm)
     EditorPanel(state,vm)
+    TransferPanel(state)
     Panel("曲谱库") {
         MusicLibrary.songs.forEachIndexed { i,song ->
             FilterChip(selected=index==i,onClick={index=i},label={Text(song.name)})
@@ -101,6 +122,7 @@ internal fun RecordingPage(state: AppState, vm: AppViewModel) {
     val ready=state.link==Link.READY && !state.busy
     PlaybackAssistPanel(state,vm)
     TakeLibraryPanel(state,vm)
+    TransferPanel(state)
     Panel("演奏录音 · 音符记录") {
         Text(if(state.recording) "正在录制 · ${state.recordCount} 个音符" else "已保存 ${state.recorded.size} 个音符")
         Text(state.recordLabel)

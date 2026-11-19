@@ -15,8 +15,18 @@ import kotlinx.coroutines.flow.update
 
 data class PairedDevice(val name: String, val address: String)
 enum class Link { DISCONNECTED, CONNECTING, CHECKING, READY }
+enum class TransferPhase { IDLE, SENDING, RECEIVED, FAILED }
+/** 曲谱/录音传琴的四个阶段。RECEIVED 只代表设备确认收完，不代表已经在发声。 */
+data class TransferStatus(
+    val phase: TransferPhase = TransferPhase.IDLE,
+    val sent: Int = 0,
+    val total: Int = 0,
+    val songName: String = "",
+    val message: String = ""
+)
 data class AppState(
     val features: FeatureController? = null,
+    val transfer: TransferStatus = TransferStatus(),
     val scenes: List<SavedScene> = emptyList(),
     val sceneStatus: String = "",
     val sceneApplying: Boolean = false,
@@ -323,7 +333,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 stopRepeat()
                 generation++
                 mutable.update { it.copy(link=Link.DISCONNECTED,busy=false,board=null,keys=null,
-                    confirmed=emptyMap(),version=null,guitarReady=false,downloadedSong=null,notice=reason) }
+                    confirmed=emptyMap(),version=null,guitarReady=false,downloadedSong=null,
+                    transfer=TransferStatus(),notice=reason) }
             } },
             onLog = { line -> if(token==generation) log(line) }
         )
@@ -391,16 +402,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun download(song: Song) {
         if(state.value.recording) { notice("请先停止录音"); return }
-        runCatching { song.validate() }.onFailure { notice(it.message ?: "曲谱无效"); return }
+        runCatching { song.validate() }.onFailure {
+            mutable.update { s -> s.copy(transfer=TransferStatus(
+                TransferPhase.FAILED,0,song.events.size,song.name,it.message ?: "曲谱无效")) }
+            notice(it.message ?: "曲谱无效")
+            return
+        }
         operation { protocol ->
             stopRepeat()
-            mutable.update { it.copy(downloadedSong=null) }
+            mutable.update { it.copy(downloadedSong=null,
+                transfer=TransferStatus(TransferPhase.SENDING,0,song.events.size,song.name,"正在发送")) }
             // Stop playback before replacing the single download buffer.
             protocol.execute(Command.of("X"))
-            mutable.update { it.copy(progress=0,total=song.events.size,notice="正在下载 ${song.name}…") }
-            val count=protocol.download(song) { n -> mutable.update { it.copy(progress=n) } }
-            mutable.update { it.copy(downloadedSong=song) }
-            notice("下载完成：$count 个事件。点击播放下载槽试听")
+            mutable.update { it.copy(progress=0,total=song.events.size,notice="正在发送 ${song.name}…") }
+            try {
+                val count=protocol.download(song) { n ->
+                    mutable.update { it.copy(progress=n, transfer=it.transfer.copy(sent=n)) }
+                }
+                mutable.update { it.copy(downloadedSong=song,
+                    transfer=TransferStatus(TransferPhase.RECEIVED,count,count,song.name,"设备接收完成")) }
+                notice("设备接收完成：$count 个事件。点「播放下载槽」才会在琴上发声")
+            } catch(e: Exception) {
+                mutable.update { it.copy(downloadedSong=null,
+                    transfer=TransferStatus(TransferPhase.FAILED,it.transfer.sent,it.transfer.total,
+                        song.name,e.message ?: "发送失败")) }
+                throw e
+            }
         }
     }
 
@@ -472,7 +499,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         notice = when (result) {
                             Message.Pong -> "琴已响应 PING"
                             is Message.Version -> "固件版本：${result.value}"
-                            else -> "设备已接受 ${command.encode().trim()}"
+                            else -> if (command.name=="S")
+                                "播放指令已发送；以琴上实际发声和 STATE 回报为准"
+                            else "设备已接受 ${command.encode().trim()}"
                         })
                 }
             } catch (e: Exception) {
@@ -499,7 +528,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         connecting?.cancel()
         connecting = null
         mutable.update { it.copy(link = Link.DISCONNECTED, busy = false, version = null, demo=false, keys=null, guitarReady=false, downloadedSong=null,
-            board = null, stateAt = 0, confirmed = emptyMap(), notice = reason) }
+            board = null, stateAt = 0, confirmed = emptyMap(), transfer = TransferStatus(), notice = reason) }
     }
 
     override fun onCleared() {

@@ -31,7 +31,15 @@ module autoplay_player #(
     output wire [3:0] guide_next_key0, guide_next_key1,
     input wire ext_playback_set, ext_playback_run,
     input wire [3:0] ext_playback_song,
-    input wire playback_inhibit
+    input wire playback_inhibit,
+
+    // ---- 下载槽（song 8）：写口 + 头部 ----
+    input wire        dl_wr_en,
+    input wire [7:0]  dl_wr_addr,
+    input wire [35:0] dl_wr_data,
+    input wire        dl_valid,
+    input wire [7:0]  dl_events,
+    input wire [15:0] dl_fpt
 );
     wire held, press_event, release_event;
     button_event #(
@@ -49,6 +57,7 @@ module autoplay_player #(
     reg song_end_d;
     localparam [3:0] EXODUS_SONG = 4'd4;
     localparam [3:0] TURKISH_SONG = 4'd5;
+    localparam [3:0] DOWNLOAD_SONG = 4'd8;
     wire playback_blocked = playback_inhibit === 1'b1;
 
     always @(posedge clk or negedge rst_n) begin
@@ -115,6 +124,17 @@ module autoplay_player #(
     wire [11:0] exodus_guide, exodus_guide_on;
     wire [83:0] exodus_guide_vels;
     wire [11:0] turkish_guide;
+    // 下载槽（song 8）：和内置曲并列的第四个音源
+    wire        dl_selected = (song_sel == DOWNLOAD_SONG);
+    wire        dl_active   = playing && dl_selected;
+    wire        dl_live     = dl_active && !restart;
+    wire [11:0] dl_gate, dl_on, dl_off;
+    wire [83:0] dl_notes, dl_vels;
+    wire [15:0] dl_tick, dl_to_next;
+    wire [5:0]  dl_beat;
+    wire [3:0]  dl_next0, dl_next1;
+    wire        dl_end;
+    wire [11:0] dl_guide;
     reg exodus_active_d, exodus_ready;
     reg turkish_active_d, turkish_ready;
 
@@ -141,15 +161,19 @@ module autoplay_player #(
     // Publish the first tick's chord as soon as the fresh restart commits it.
     wire exodus_live = exodus_active && !restart && (exodus_ready || (|exodus_on));
     wire turkish_live = turkish_active && !restart && (turkish_ready || (|turkish_on));
-    wire [11:0] seq_gate = exodus_selected ? (exodus_live ? exodus_gate : 12'd0) :
+    wire [11:0] seq_gate = dl_selected ? (dl_live ? dl_gate : 12'd0) :
+                           exodus_selected ? (exodus_live ? exodus_gate : 12'd0) :
                            turkish_selected ? (turkish_live ? turkish_gate : 12'd0) :
                            legacy_gate;
-    wire [11:0] seq_on = exodus_selected ? (exodus_live ? exodus_on : 12'd0) :
+    wire [11:0] seq_on = dl_selected ? (dl_live ? dl_on : 12'd0) :
+                         exodus_selected ? (exodus_live ? exodus_on : 12'd0) :
                          turkish_selected ? (turkish_live ? turkish_on : 12'd0) :
                          legacy_on;
-    wire [83:0] seq_notes = exodus_selected ? exodus_notes :
+    wire [83:0] seq_notes = dl_selected ? dl_notes :
+                            exodus_selected ? exodus_notes :
                             turkish_selected ? turkish_notes : legacy_notes;
-    wire [83:0] seq_vels = exodus_selected ? exodus_vels :
+    wire [83:0] seq_vels = dl_selected ? dl_vels :
+                           exodus_selected ? exodus_vels :
                            turkish_selected ? turkish_vels : legacy_vels;
 
     // The polyphonic slots are independent of pitch class. Reserve all
@@ -199,6 +223,23 @@ module autoplay_player #(
         .active_count(), .song_end(turkish_end)
     );
 
+    // 下载槽播放器：读 bt_song_writer 写进来的 RAM。
+    // 手弹仍然合并进来（和内置曲一致），不占用 poly_active 的独占逻辑。
+    bt_dl_player u_download (
+        .clk(clk), .rst_n(rst_n), .sample_ce(sample_ce),
+        .run(audible_run && dl_selected),
+        .restart(restart && dl_active),
+        .loop_en(LOOP_ENABLE != 0),
+        .wr_en(dl_wr_en), .wr_addr(dl_wr_addr), .wr_data(dl_wr_data),
+        .dl_valid(dl_valid), .dl_events(dl_events), .dl_fpt(dl_fpt),
+        .seq_gate(dl_gate), .seq_on(dl_on), .seq_off(dl_off),
+        .seq_notes(dl_notes), .seq_vels(dl_vels),
+        .guide_mask(dl_guide),
+        .tick_pos(dl_tick), .beat_pos(dl_beat), .ticks_to_next(dl_to_next),
+        .next_key0(dl_next0), .next_key1(dl_next1),
+        .active_count(), .song_end(dl_end)
+    );
+
     autoplay_note_merge u_merge (
         .clk(clk), .rst_n(rst_n), .auto_play(audible_run),
         .key_gate(manual_gate), .key_on(manual_on),
@@ -210,35 +251,44 @@ module autoplay_player #(
         .mix_notes(mix_notes), .mix_velocities(mix_velocities),
         .mix_event_valid(mix_event_valid)
     );
-    assign tick_pos = exodus_selected ? (exodus_live ? exodus_tick : 16'd0) :
+    assign tick_pos = dl_selected ? (dl_live ? dl_tick : 16'd0) :
+                      exodus_selected ? (exodus_live ? exodus_tick : 16'd0) :
                       turkish_selected ? (turkish_live ? turkish_tick : 16'd0) :
                       legacy_tick;
-    assign song_end = exodus_selected ? (exodus_ready && !restart && exodus_end) :
+    assign song_end = dl_selected ? (dl_live && dl_end) :
+                      exodus_selected ? (exodus_ready && !restart && exodus_end) :
                       turkish_selected ? (turkish_ready && !restart && turkish_end) :
                       legacy_end;
     assign guide_playing = audible_run;
     // guide_velocities is pitch-class indexed for the legacy and Exodus paths.
     // poly_sequencer only exposes slot-indexed velocities, so Turkish gets 0 here
     // rather than a silently wrong mapping. (This port is unconnected in top.v.)
-    assign guide_velocities = exodus_selected ? (exodus_live ? exodus_guide_vels : 84'd0) :
+    assign guide_velocities = dl_selected ? dl_vels :
+                              exodus_selected ? (exodus_live ? exodus_guide_vels : 84'd0) :
                               turkish_selected ? 84'd0 :
                               legacy_vels;
-    assign guide_beat_pos = exodus_selected ? (exodus_live ? exodus_beat : 6'd0) :
+    assign guide_beat_pos = dl_selected ? (dl_live ? dl_beat : 6'd0) :
+                            exodus_selected ? (exodus_live ? exodus_beat : 6'd0) :
                             turkish_selected ? (turkish_live ? turkish_beat : 6'd0) :
                             legacy_beat;
-    assign guide_ticks_to_next = exodus_selected ? (exodus_live ? exodus_to_next : 16'd0) :
+    assign guide_ticks_to_next = dl_selected ? (dl_live ? dl_to_next : 16'd0) :
+                                 exodus_selected ? (exodus_live ? exodus_to_next : 16'd0) :
                                  turkish_selected ? (turkish_live ? turkish_to_next : 16'd0) :
                                  legacy_to_next;
-    assign guide_next_key0 = exodus_selected ? (exodus_live ? exodus_next0 : 4'hf) :
+    assign guide_next_key0 = dl_selected ? (dl_live ? dl_next0 : 4'hf) :
+                             exodus_selected ? (exodus_live ? exodus_next0 : 4'hf) :
                              turkish_selected ? (turkish_live ? turkish_next0 : 4'hf) :
                              legacy_next0;
-    assign guide_next_key1 = exodus_selected ? (exodus_live ? exodus_next1 : 4'hf) :
+    assign guide_next_key1 = dl_selected ? (dl_live ? dl_next1 : 4'hf) :
+                             exodus_selected ? (exodus_live ? exodus_next1 : 4'hf) :
                              turkish_selected ? (turkish_live ? turkish_next1 : 4'hf) :
                              legacy_next1;
-    assign seq_gate_debug = exodus_selected ? (exodus_live ? exodus_guide : 12'd0) :
+    assign seq_gate_debug = dl_selected ? (dl_live ? dl_guide : 12'd0) :
+                            exodus_selected ? (exodus_live ? exodus_guide : 12'd0) :
                             turkish_selected ? (turkish_live ? turkish_guide : 12'd0) :
                             legacy_gate;
-    assign seq_on_debug = exodus_selected ? (exodus_live ? exodus_guide_on : 12'd0) :
+    assign seq_on_debug = dl_selected ? (dl_live ? dl_gate : 12'd0) :
+                          exodus_selected ? (exodus_live ? exodus_guide_on : 12'd0) :
                           turkish_selected ? (turkish_live ? turkish_gate : 12'd0) :
                           legacy_on;
 

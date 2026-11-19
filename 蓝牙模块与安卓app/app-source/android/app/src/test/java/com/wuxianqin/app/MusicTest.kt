@@ -36,6 +36,13 @@ class MusicTest {
         assertEquals(50L,r.notes[2].durationMs)
         assertEquals(2,r.repairs)
     }
+    @Test fun recordedVelocityScalesToProtocolRange() {
+        // 板上来的是 7 位力度；下载协议 E 只有 5 位（1..31），按四舍五入压缩。
+        assertEquals(1, NoteRecorder.velocity7To5(0))
+        assertEquals(1, NoteRecorder.velocity7To5(1))
+        assertEquals(5, NoteRecorder.velocity7To5(20))
+        assertEquals(31, NoteRecorder.velocity7To5(127))
+    }
     @Test fun recordingPreservesRestsAndSplitsLongDurations() {
         val song=NoteRecorder.toSong(listOf(RecordedNote(60,20,0,4000),RecordedNote(62,24,5000,500)),120)
         assertEquals(listOf(48,303,528),song.events.map { it.start })

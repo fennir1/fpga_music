@@ -43,6 +43,8 @@ module hdmi_view #(
     input wire [687:0] guide_state,
     // 跟弹游戏运行时强制停在跟弹页，不让 F19 把它翻回演出页。
     input wire force_guide,
+    // 下载曲（song 8）播放期间强制回普通演奏页，不显示固定的小星星谱面
+    input wire force_performance,
     output wire guide_state_ready,
     output wire guide_mode,
 
@@ -106,12 +108,12 @@ module hdmi_view #(
     wire [688:0] active_state;
     wire send_state=guide_state_valid||mode_pending||press_event;
     // force_guide 期间忽略 F19 的翻页结果，否则长按入口会把跟弹页又翻回演出页。
-    wire guide_bit=force_guide ? 1'b1 : (requested_guide^press_event);
+    wire guide_bit=force_performance ? 1'b0 : (force_guide ? 1'b1 : (requested_guide^press_event));
     wire [688:0] new_state={
         guide_state_valid?guide_state:saved_guide,guide_bit};
     assign guide_state_ready=state_link_ready&&observer_rst_n;
     // sys_clk-domain requested mode; display commits it at frame end.
-    assign guide_mode=requested_guide|force_guide;
+    assign guide_mode=force_performance ? 1'b0 : (requested_guide|force_guide);
     always @(posedge sys_clk or negedge observer_rst_n)begin
         if(!observer_rst_n)begin
             requested_guide<=0;mode_pending<=0;saved_guide<=DEFAULT_GUIDE;

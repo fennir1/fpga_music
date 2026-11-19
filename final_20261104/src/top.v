@@ -352,6 +352,13 @@ module top #(
     wire bt_playback_set, bt_playback_run;
     wire [3:0] bt_playback_song, autoplay_song;
     wire [15:0] autoplay_tick;
+    // 下载槽：蓝牙写入口 + 头部，从 bt_app_link 送到 autoplay_player 的下载音序器
+    wire        dl_wr_en;
+    wire [7:0]  dl_wr_addr;
+    wire [35:0] dl_wr_data;
+    wire        dl_valid;
+    wire [7:0]  dl_events;
+    wire [15:0] dl_fpt;
     bt_app_link #(
         .CLK_HZ(CLK_HZ),
         .BAUD(BT_BAUD),
@@ -408,7 +415,10 @@ module top #(
         .game_index(bt_game_index), .game_count(bt_game_count),
         .game_song_id(bt_game_song), .game_target_pitch(bt_game_pitch),
         .game_target_start(bt_game_target_start),
-        .game_target_duration(bt_game_target_duration)
+        .game_target_duration(bt_game_target_duration),
+
+        .dl_wr_en(dl_wr_en), .dl_wr_addr(dl_wr_addr), .dl_wr_data(dl_wr_data),
+        .dl_valid(dl_valid), .dl_events(dl_events), .dl_fpt(dl_fpt)
     );
 
     wire [11:0] led_guide_keys;
@@ -446,7 +456,10 @@ module top #(
         .song_end(),
         .seq_gate_debug(led_guide_keys),
         .seq_on_debug(),
-        .guide_beat_pos(autoplay_beat)
+        .guide_beat_pos(autoplay_beat),
+
+        .dl_wr_en(dl_wr_en), .dl_wr_addr(dl_wr_addr), .dl_wr_data(dl_wr_data),
+        .dl_valid(dl_valid), .dl_events(dl_events), .dl_fpt(dl_fpt)
     );
 
     wire timbre_press;
@@ -847,6 +860,9 @@ module top #(
     wire [687:0] hdmi_score_state =
         bt_game_running ? hdmi_game_state : hdmi_autoplay_state;
 
+    // 下载曲播放时强制回普通演奏页：小星星谱面只对应内置曲 1。
+    wire hdmi_force_performance = led_guide_mode && (autoplay_song == 4'd8);
+
     wire signed [15:0] volume_sample_l;
     wire signed [15:0] volume_sample_r;
     wire volume_valid;
@@ -866,6 +882,7 @@ module top #(
         .guide_state(hdmi_score_state),
         .guide_state_ready(hdmi_score_ready),
         .force_guide(bt_game_running),
+        .force_performance(hdmi_force_performance),
         .guide_mode()
     );
 

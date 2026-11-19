@@ -81,13 +81,16 @@ class NoteRecorder {
     }
     private fun finish(pitch: Int, at: Long) {
         val start = open.remove(pitch) ?: return
-        notes += RecordedNote(pitch, start.velocity.coerceIn(1,31), start.at - (origin ?: 0), (at - start.at).coerceAtLeast(1))
+        // 板上来的是 7 位力度（0..127）；这里保留原值，导出时再压到协议 5 位。
+        notes += RecordedNote(pitch, start.velocity.coerceIn(1,127), start.at - (origin ?: 0), (at - start.at).coerceAtLeast(1))
     }
     fun stop(extraMs: Long = 0) {
         open.keys.toList().forEach { pitch -> finish(pitch, elapsed + extraMs.coerceAtLeast(0)); repairs++ }
     }
     val count get() = notes.size + open.size
     companion object {
+        /** 板上的 7 位力度压到协议 E 的 5 位；四舍五入而不是截断，保留强弱层次。 */
+        fun velocity7To5(v: Int): Int = ((v.coerceIn(0,127) + 2) / 4).coerceIn(1,31)
         fun toSong(notes: List<RecordedNote>, bpm: Int): Song {
             require(bpm in 30..240)
             val events = notes.flatMap { note ->
@@ -96,7 +99,7 @@ class NoteRecorder {
                 buildList {
                     while (ticks > 0) {
                         val duration = ticks.coerceAtMost(255)
-                        add(NoteEvent(start, duration, note.pitch, note.velocity.coerceIn(1,31)))
+                        add(NoteEvent(start, duration, note.pitch, velocity7To5(note.velocity)))
                         start += duration; ticks -= duration
                         require(size <= 255) { "录音过长，请缩短后重录" }
                     }
