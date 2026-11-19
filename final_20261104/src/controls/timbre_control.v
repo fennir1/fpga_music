@@ -62,14 +62,18 @@ module timbre_control #(
     input  wire       timbre_press,
     input wire ext_set,
     input wire [2:0] ext_value,
-    output reg  [2:0] timbre_sel
+    output reg  [2:0] timbre_sel,
+    output reg  [1:0] src        // 0=实体 1=蓝牙 2=系统默认
 );
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             timbre_sel <= DEFAULT_TIMBRE;
+            src        <= 2'd2;
         end else if (ext_set === 1'b1) begin
             timbre_sel <= ext_value;
+            src        <= 2'd1;
         end else if (timbre_press) begin
+            src <= 2'd0;
             // 5 之后进 7（拨弦）还是回 0，看顶层有没有接拨弦引擎；
             // 6 是测试音色，不在循环里；意外停在 6/7 时下次按压回 0。
             if (timbre_sel == 3'd5)

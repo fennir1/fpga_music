@@ -26,6 +26,7 @@ class ProtocolSession(
     private val lock = Any()
     private var closed = false
     private var pending: Pair<Command, CompletableDeferred<Message>>? = null
+    private var pendingQuery: Pair<Command, CompletableDeferred<Message>>? = null
     private var reader: Job? = null
 
     fun start() {
@@ -38,7 +39,10 @@ class ProtocolSession(
                     val message = Protocol.parse(line) ?: continue
                     onMessage(message)
                     synchronized(lock) {
-                        pending?.let { (command, reply) ->
+                        val q = pendingQuery
+                        if (q != null && (message is Message.Error || q.first.accepts(message))) {
+                            q.second.complete(message)
+                        } else pending?.let { (command, reply) ->
                             if (message is Message.Error) reply.completeExceptionally(BoardException(message.code))
                             else if (command.accepts(message)) reply.complete(message)
                             Unit
@@ -52,6 +56,26 @@ class ProtocolSession(
     }
 
     suspend fun execute(command: Command): Message = commands.withLock { request(command) }
+
+    /** GET 查询：超时只让本次查询失败，不关闭连接；迟到的 VAL 会被忽略。 */
+    suspend fun query(command: Command, limitMs: Long = 400): Message? = commands.withLock {
+        val reply = CompletableDeferred<Message>()
+        synchronized(lock) {
+            if (closed) return@withLock null
+            pendingQuery = command to reply
+        }
+        try {
+            withTimeout(limitMs) {
+                onLog("→ ${command.encode().trimEnd()}")
+                transport.writeLine(command.encode())
+                reply.await()
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            synchronized(lock) { if (pendingQuery?.second === reply) pendingQuery = null }
+        }
+    }
 
     suspend fun download(song: Song, progress: (Int) -> Unit = {}): Int = commands.withLock {
         song.validate()
@@ -114,6 +138,8 @@ class ProtocolSession(
             closed = true
             pending?.second?.completeExceptionally(IOException(reason))
             pending = null
+            pendingQuery?.second?.completeExceptionally(IOException(reason))
+            pendingQuery = null
         }
         // Closing the socket unblocks a pending native read/write on Dispatchers.IO.
         runCatching { transport.close() }

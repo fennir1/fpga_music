@@ -42,6 +42,27 @@ class ProtocolSessionTest {
         session.close()
     }
 
+    @Test fun queryTimeoutKeepsSessionAndIgnoresLateValue() = runTest {
+        val wire = FakeTransport()
+        val session = ProtocolSession(wire, backgroundScope, {}, {}, timeoutMs = 1000)
+        session.start()
+        val query = async { session.query(Command.of("GET", 9), 50) }
+        runCurrent()
+        advanceTimeBy(100); runCurrent()
+        assertNull(query.await())
+        assertFalse(wire.closed)
+        // 迟到的 VAL 不能完成别的命令，也不能把连接弄坏
+        wire.incoming.send("VAL,9,64,1")
+        runCurrent()
+        val ping = async { session.execute(Command.of("PING")) }
+        runCurrent()
+        wire.incoming.send("PONG")
+        runCurrent()
+        assertEquals(Message.Pong, ping.await())
+        assertFalse(wire.closed)
+        session.close()
+    }
+
     @Test fun boardErrorKeepsSessionUsable() = runTest {
         val wire = FakeTransport()
         val session = ProtocolSession(wire, backgroundScope, {}, {})

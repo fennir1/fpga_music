@@ -47,11 +47,16 @@ module audio_effects_v2 #(
     input  wire signed [DATA_W-1:0]     audio_in_r,
     input wire ext_set, force_bypass,
     input wire [1:0] ext_value,
+    input wire bypass_set, bypass_val,
     output reg  signed [DATA_W-1:0]     audio_out_l,
     output reg  signed [DATA_W-1:0]     audio_out_r,
     output reg                          sample_valid,
     output wire                         fx_ready,
     output wire [1:0]                   effect_mode,
+    output wire [1:0]                   selected_mode,
+    output wire                         bypass_state,
+    output wire [1:0]                   mode_src,
+    output wire [1:0]                   bypass_src,
 
     // Effect-type button (debounced, one-clock press_event pulse)
     input  wire                         next_event,
@@ -140,7 +145,10 @@ module audio_effects_v2 #(
         .mode_changed(mode_changed),
         .wet_mute(wet_mute),
         .switching(switching),
-        .ext_set(ext_set), .ext_value(ext_value), .force_bypass(force_bypass)
+        .ext_set(ext_set), .ext_value(ext_value), .force_bypass(force_bypass),
+        .bypass_set(bypass_set), .bypass_val(bypass_val),
+        .selected_mode_out(selected_mode), .bypass_state(bypass_state),
+        .mode_src(mode_src), .bypass_src(bypass_src)
 
     );
 

@@ -37,6 +37,7 @@ module bt_cmd_apply #(
     input  wire signed [15:0] a1,
     input  wire        ok,
     input  wire [2:0]  arg_cnt,
+    input  wire        test_mode,      // 测试模式：锁定会改变频谱的参数
 
     // 一整行超长（bt_line_buf 报的），拉一拍 → 回 ERR,4
     input  wire        ovf_pulse,
@@ -68,6 +69,13 @@ module bt_cmd_apply #(
     output reg         m_set,  output reg             m_val,
     output reg         l_set,  output reg             l_val,
 
+    // ---- 新增：亮度 / 湿干 / 弯音 / 旁路 / 参数回读 ----
+    output reg         br_set, output reg [6:0]       br_val,
+    output reg         wd_set, output reg [6:0]       wd_val,
+    output reg         pb_set, output reg [6:0]       pb_val,
+    output reg         fxb_set, output reg            fxb_val,
+    output reg         get_set, output reg [3:0]      get_id,
+
     // ---- 回包 → bt_up_arb ----
     output wire        reply_req,
     output reg  [3:0]  reply_msg,
@@ -89,6 +97,11 @@ module bt_cmd_apply #(
     localparam [31:0] C_KEY  = 32'h4B455900;   // "KEY"
     localparam [31:0] C_KEYQ = 32'h4B45593F;   // "KEY?"
     localparam [31:0] C_VER  = 32'h56455200;   // "VER"
+    localparam [31:0] C_BR   = 32'h42520000;   // "BR"
+    localparam [31:0] C_WD   = 32'h57440000;   // "WD"
+    localparam [31:0] C_PB   = 32'h50420000;   // "PB"
+    localparam [31:0] C_FXB  = 32'h46584200;   // "FXB"
+    localparam [31:0] C_GET  = 32'h47455400;   // "GET"
 
     // 下载四条：由 bt_song_writer 处理，这里必须显式忽略 ——
     // 漏掉的话会掉进 default 分支，变成"writer 回 RDY、这里同时回 ERR,2"
@@ -146,6 +159,11 @@ module bt_cmd_apply #(
     // KEY,idx,pitch
     wire key_ok = (arg_cnt == 3'd2) && (a0 >= 16'sd0) && (a0 <= 16'sd11) &&
                                        (a1 >= 16'sd0) && (a1 <= 16'sd127);
+    wire br_ok  = one_arg && (a0 >= 16'sd0) && (a0 <= 16'sd127);
+    wire wd_ok  = one_arg && (a0 >= 16'sd0) && (a0 <= 16'sd127);
+    wire pb_ok  = one_arg && (a0 >= 16'sd0) && (a0 <= 16'sd127);
+    wire fxb_ok = one_arg && ((a0 == 16'sd0) || (a0 == 16'sd1));
+    wire get_ok = one_arg && (a0 >= 16'sd0) && (a0 <= 16'sd10);
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -162,6 +180,11 @@ module bt_cmd_apply #(
             b_set <= 1'b0; b_val <= 1'b0;
             m_set <= 1'b0; m_val <= 1'b0;
             l_set <= 1'b0; l_val <= 1'b0;
+            br_set <= 1'b0; br_val <= 7'd0;
+            wd_set <= 1'b0; wd_val <= 7'd0;
+            pb_set <= 1'b0; pb_val <= 7'd64;
+            fxb_set <= 1'b0; fxb_val <= 1'b0;
+            get_set <= 1'b0; get_id <= 4'd0;
             reply_pend <= 1'b0;
             reply_msg  <= M_OK;
             reply_n0   <= 24'd0;
@@ -171,6 +194,8 @@ module bt_cmd_apply #(
             kt_wr_en <= 1'b0;
             t_set <= 1'b0; v_set <= 1'b0; o_set <= 1'b0; f_set <= 1'b0;
             b_set <= 1'b0; m_set <= 1'b0; l_set <= 1'b0;
+            br_set <= 1'b0; wd_set <= 1'b0; pb_set <= 1'b0;
+            fxb_set <= 1'b0; get_set <= 1'b0;
 
             // 回包被取走。放在命令处理之前，同一拍新产生的回包能盖掉这条清零
             if (reply_ack) reply_pend <= 1'b0;
@@ -200,7 +225,9 @@ module bt_cmd_apply #(
                     C_PING: reply(M_PONG, 24'd0);
 
                     // ---- 音色：0-5 常规，7 吉他建模；6 是测试音色不开放 ----
-                    C_T: if (t_ok) begin
+                    C_T: if (test_mode) begin
+                             reply(M_ERR, ERR_STATE);
+                         end else if (t_ok) begin
                              t_val <= a0[2:0];
                              t_set <= 1'b1;
                              reply(M_OK, 24'd0);
@@ -212,19 +239,33 @@ module bt_cmd_apply #(
                              reply(M_OK, 24'd0);
                          end else reply(M_ERR, ERR_RANGE);
 
-                    C_O: if (o_ok) begin
+                    C_O: if (test_mode) begin
+                             reply(M_ERR, ERR_STATE);
+                         end else if (o_ok) begin
                              o_val <= a0[3:0];
                              o_set <= 1'b1;
                              reply(M_OK, 24'd0);
                          end else reply(M_ERR, ERR_RANGE);
 
-                    C_F: if (f_ok) begin
-                             f_val <= a0[1:0];
-                             f_set <= 1'b1;
+                    // F,0 = 进入旁路并保留已选效果；F,1..3 = 选效果并取消旁路
+                    C_F: if (test_mode) begin
+                             reply(M_ERR, ERR_STATE);
+                         end else if (f_ok) begin
+                             if (a0 == 16'sd0) begin
+                                 fxb_val <= 1'b1;
+                                 fxb_set <= 1'b1;
+                             end else begin
+                                 f_val   <= a0[1:0];
+                                 f_set   <= 1'b1;
+                                 fxb_val <= 1'b0;
+                                 fxb_set <= 1'b1;
+                             end
                              reply(M_OK, 24'd0);
                          end else reply(M_ERR, ERR_RANGE);
 
-                    C_B: if (b_ok) begin
+                    C_B: if (test_mode) begin
+                             reply(M_ERR, ERR_STATE);
+                         end else if (b_ok) begin
                              b_val <= a0[0];
                              b_set <= 1'b1;
                              reply(M_OK, 24'd0);
@@ -241,6 +282,45 @@ module bt_cmd_apply #(
                              l_set <= 1'b1;
                              reply(M_OK, 24'd0);
                          end else reply(M_ERR, ERR_RANGE);
+
+                    // ---- 新增：亮度 / 湿干 / 弯音 / 旁路 ----
+                    C_BR: if (test_mode) begin
+                              reply(M_ERR, ERR_STATE);
+                          end else if (br_ok) begin
+                              br_val <= a0[6:0];
+                              br_set <= 1'b1;
+                              reply(M_OK, 24'd0);
+                          end else reply(M_ERR, ERR_RANGE);
+
+                    C_WD: if (test_mode) begin
+                              reply(M_ERR, ERR_STATE);
+                          end else if (wd_ok) begin
+                              wd_val <= a0[6:0];
+                              wd_set <= 1'b1;
+                              reply(M_OK, 24'd0);
+                          end else reply(M_ERR, ERR_RANGE);
+
+                    C_PB: if (test_mode) begin
+                              reply(M_ERR, ERR_STATE);
+                          end else if (pb_ok) begin
+                              pb_val <= a0[6:0];
+                              pb_set <= 1'b1;
+                              reply(M_OK, 24'd0);
+                          end else reply(M_ERR, ERR_RANGE);
+
+                    C_FXB: if (test_mode) begin
+                               reply(M_ERR, ERR_STATE);
+                           end else if (fxb_ok) begin
+                               fxb_val <= a0[0];
+                               fxb_set <= 1'b1;
+                               reply(M_OK, 24'd0);
+                           end else reply(M_ERR, ERR_RANGE);
+
+                    // GET 本身不在这里回包；bt_app_link 收到 get_set 后发 VAL
+                    C_GET: if (get_ok) begin
+                               get_id  <= a0[3:0];
+                               get_set <= 1'b1;
+                           end else reply(M_ERR, ERR_RANGE);
 
                     // ---- 播放：S,n ----
                     C_S: if (s_builtin) begin

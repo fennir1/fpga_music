@@ -173,6 +173,21 @@ module top #(
     wire [2:0] timbre_sel_engine;
     wire test_fx_bypass, test_vibrato_disable, test_freeze;
     wire test_octave_disable, test_autoplay_disable;
+
+    // 参数回读 / 新增设置
+    wire        br_set, wd_set, pb_set, fxb_set, fxb_val;
+    wire [6:0]  br_val, wd_val, pb_val;
+    wire [6:0]  br_setting, wd_setting, pb_setting;
+    wire [1:0]  br_src, wd_src, pb_src;
+    wire [1:0]  timbre_src, volume_src, octave_src;
+    wire [1:0]  fx_selected_mode, fx_mode_src, fx_bypass_src;
+    wire        fx_bypass_state;
+    wire [2:0]  eff_timbre;
+    wire [1:0]  eff_timbre_src;
+    wire signed [3:0] eff_octave;
+    wire [1:0]  eff_octave_src;
+    wire        eff_vibrato;
+    wire [1:0]  eff_vibrato_src;
     // 本地跟弹入口（F19 长按）在本次构建中关闭：队友已集成的 v1 没有它。
     // BT 跟弹游戏（XG）保留，game_local_* 恒 0。
     wire game_toggle = 1'b0;
@@ -201,6 +216,7 @@ module top #(
         .down_event(octave_down_press && !bt_game_running && !test_octave_disable),
         .ext_set(bt_o_set | test_octave_disable | game_octave_force),
         .ext_value((test_octave_disable | game_octave_force) ? 4'sd0 : bt_o_value),
+        .src(octave_src),
         .note_ids_in(bt_key_table_modified ? bt_key_table_notes : key_notes)
     );
     // Collect the peak NEW pressure sample during the 2ms onset window,
@@ -304,6 +320,11 @@ module top #(
         .timbre_pos(adc_slider_position[0 +:7]), .timbre_valid(adc_slider_valid[0]),
         .bend_pos(adc_slider_position[7 +:7]), .bend_valid(adc_slider_valid[1]),
         .wet_pos(adc_slider_position[14 +:7]), .wet_valid(adc_slider_valid[2]),
+        .bt_br_set(br_set), .bt_br_val(br_val),
+        .bt_wd_set(wd_set), .bt_wd_val(wd_val),
+        .bt_pb_set(pb_set), .bt_pb_val(pb_val),
+        .br_setting(br_setting), .wd_setting(wd_setting), .pb_setting(pb_setting),
+        .br_src(br_src), .wd_src(wd_src), .pb_src(pb_src),
         .brightness(expression_brightness), .bend_q15(expression_bend_q15),
         .fx_wet_position(expression_wet), .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe)
@@ -419,7 +440,21 @@ module top #(
         .game_target_duration(bt_game_target_duration),
 
         .dl_wr_en(dl_wr_en), .dl_wr_addr(dl_wr_addr), .dl_wr_data(dl_wr_data),
-        .dl_valid(dl_valid), .dl_events(dl_events), .dl_fpt(dl_fpt)
+        .dl_valid(dl_valid), .dl_events(dl_events), .dl_fpt(dl_fpt),
+
+        .br_set(br_set), .br_val(br_val),
+        .wd_set(wd_set), .wd_val(wd_val),
+        .pb_set(pb_set), .pb_val(pb_val),
+        .fxb_set(fxb_set), .fxb_val(fxb_val),
+        .cur_timbre(eff_timbre), .cur_timbre_src(eff_timbre_src),
+        .cur_volume(master_volume), .cur_volume_src(volume_src),
+        .cur_octave(eff_octave), .cur_octave_src(eff_octave_src),
+        .cur_effect(fx_selected_mode), .cur_effect_src(fx_mode_src),
+        .cur_vibrato(eff_vibrato), .cur_vibrato_src(eff_vibrato_src),
+        .cur_brightness(br_setting), .cur_brightness_src(br_src),
+        .cur_wet(wd_setting), .cur_wet_src(wd_src),
+        .cur_bend(pb_setting), .cur_bend_src(pb_src),
+        .cur_bypass(fx_bypass_state), .cur_bypass_src(fx_bypass_src)
     );
 
     wire [11:0] led_guide_keys;
@@ -477,7 +512,8 @@ module top #(
     timbre_control #(.DEFAULT_TIMBRE(3'd0),.ENABLE_GUITAR(1)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .timbre_press(timbre_press), .timbre_sel(timbre_sel),
-        .ext_set(bt_t_set), .ext_value(bt_t_value)
+        .ext_set(bt_t_set), .ext_value(bt_t_value),
+        .src(timbre_src)
     );
 
     // The allocator outputs note IDs; the new poly engine expects phase steps.
@@ -751,7 +787,8 @@ module top #(
         .volume_down(volume_down),
         .master_volume(master_volume),
         .ext_set(bt_v_set),
-        .ext_value(bt_v_value)
+        .ext_value(bt_v_value),
+        .src(volume_src)
     );
 
     wire signed [15:0] fx_sample_l;
@@ -761,6 +798,16 @@ module top #(
     wire [1:0] effect_mode;
     wire fx_next_event;
     wire fx_bypass_event;
+
+    // 参数回读的有效值：测试模式/跟弹的强制项在这里覆盖
+    assign eff_timbre = test_mode ? 3'd6 : timbre_sel;
+    assign eff_timbre_src = test_mode ? 2'd2 : timbre_src;
+    assign eff_octave = test_mode ? 4'sd0 : lcd_octave_offset[3:0];
+    assign eff_octave_src = (test_mode || bt_game_running) ? 2'd2 : octave_src;
+    assign eff_vibrato = test_mode ? 1'b0 : (vibrato_held || bt_vibrato);
+    assign eff_vibrato_src = test_mode ? 2'd2 :
+                             bt_vibrato ? 2'd1 :
+                             vibrato_held ? 2'd0 : 2'd2;
 
     // Effects-mode key: off -> delay -> reverb -> chorus -> off.
     // AB13 is EX_KEY.1; same wiring as the other keys (internal pull-down,
@@ -808,7 +855,10 @@ module top #(
         .fx_wet_position(expression_wet),
         .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe),
-        .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass)
+        .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass),
+        .bypass_set(fxb_set), .bypass_val(fxb_val),
+        .selected_mode(fx_selected_mode), .bypass_state(fx_bypass_state),
+        .mode_src(fx_mode_src), .bypass_src(fx_bypass_src)
     );
     wire hdmi_score_valid, hdmi_score_ready;
     wire [687:0] hdmi_autoplay_state;

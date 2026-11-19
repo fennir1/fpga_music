@@ -34,7 +34,7 @@ module bt_up_arb #(
     output reg  [N-1:0] src_ack,
 
     // 当前选中哪一路：外面用它做数据 mux
-    output reg  [1:0]  sel,
+    output reg  [2:0]  sel,
 
     // 交给 bt_uplink_fmt
     output reg         fmt_req,      // 单拍
@@ -48,12 +48,12 @@ module bt_up_arb #(
     reg [1:0] st;
 
     // 最低位优先的优先编码器
-    reg [1:0] pick;
+    reg [2:0] pick;
     integer   i;
     always @(*) begin
-        pick = 2'd0;
+        pick = 3'd0;
         for (i = N - 1; i >= 0; i = i - 1) begin
-            if (src_req[i]) pick = i[1:0];
+            if (src_req[i]) pick = i[2:0];
         end
     end
 

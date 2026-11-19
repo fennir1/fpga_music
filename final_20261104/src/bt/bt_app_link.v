@@ -72,7 +72,24 @@ module bt_app_link #(
     output wire [35:0] dl_wr_data,
     output wire        dl_valid,
     output wire [7:0]  dl_events,
-    output wire [15:0] dl_fpt
+    output wire [15:0] dl_fpt,
+
+    // ---- 新增参数设置 ----
+    output wire        br_set, output wire [6:0] br_val,
+    output wire        wd_set, output wire [6:0] wd_val,
+    output wire        pb_set, output wire [6:0] pb_val,
+    output wire        fxb_set, output wire fxb_val,
+
+    // ---- 参数回读：有效值 + 来源（0=实体 1=蓝牙 2=系统）----
+    input wire [2:0]        cur_timbre,      input wire [1:0] cur_timbre_src,
+    input wire [6:0]        cur_volume,      input wire [1:0] cur_volume_src,
+    input wire signed [3:0] cur_octave,      input wire [1:0] cur_octave_src,
+    input wire [1:0]        cur_effect,      input wire [1:0] cur_effect_src,
+    input wire              cur_vibrato,     input wire [1:0] cur_vibrato_src,
+    input wire [6:0]        cur_brightness,  input wire [1:0] cur_brightness_src,
+    input wire [6:0]        cur_wet,         input wire [1:0] cur_wet_src,
+    input wire [6:0]        cur_bend,        input wire [1:0] cur_bend_src,
+    input wire              cur_bypass,      input wire [1:0] cur_bypass_src
 );
 
     // ==================================================================
@@ -211,6 +228,17 @@ module bt_app_link #(
     wire        ap_ack;
 
     wire b_set, b_val, m_set, m_val, l_set, l_val;
+    reg [1:0] guide_src, test_src;
+
+    // GET 回读
+    wire       get_set;
+    wire [3:0] get_id;
+    reg        get_pending;
+    reg [3:0]  get_id_lat;
+    reg [23:0] get_val_lat, get_src_lat;
+    wire       get_req = get_pending;
+    wire       get_ack;
+    reg [23:0] get_value, get_src;
 
     wire [3:0] apply_select;
     wire       apply_run, apply_set;
@@ -220,6 +248,7 @@ module bt_app_link #(
         .cmd_valid(cmd_valid && !feature_claim), .blocked_cmd(blocked_cmd), .song_end(1'b0), .cmd_code(cmd_code),
         .a0(a0), .a1(a1),
         .ok(parse_ok), .arg_cnt(arg_cnt),
+        .test_mode(test_mode),
         .ovf_pulse(line_ovf),
         .song_sel(apply_select), .run(apply_run), .restart(apply_set),
         .local_song_next(1'b0), .local_play_toggle(1'b0),
@@ -233,6 +262,11 @@ module bt_app_link #(
         .b_set(b_set), .b_val(b_val),
         .m_set(m_set), .m_val(m_val),
         .l_set(l_set), .l_val(l_val),
+        .br_set(br_set), .br_val(br_val),
+        .wd_set(wd_set), .wd_val(wd_val),
+        .pb_set(pb_set), .pb_val(pb_val),
+        .fxb_set(fxb_set), .fxb_val(fxb_val),
+        .get_set(get_set), .get_id(get_id),
         .reply_req(ap_req), .reply_msg(ap_msg), .reply_n0(ap_n0),
         .reply_ack(ap_ack)
     );
@@ -247,6 +281,42 @@ module bt_app_link #(
     assign playback_run    = apply_run & ~dl_stop_cmd;
     assign playback_set    = apply_set | dl_stop_cmd;
 
+    // ---- GET 回读值：控制仲裁/模式覆盖后的有效设定值 ----
+    always @(*) begin
+        get_value = 24'd0;
+        get_src   = 24'd0;
+        case (get_id)
+        4'd0:  begin get_value = {21'd0, cur_timbre};     get_src = {22'd0, cur_timbre_src};     end
+        4'd1:  begin get_value = {17'd0, cur_volume};     get_src = {22'd0, cur_volume_src};     end
+        4'd2:  begin get_value = {20'd0, (cur_octave + 4'sd2)}; get_src = {22'd0, cur_octave_src}; end
+        4'd3:  begin get_value = {22'd0, cur_effect};     get_src = {22'd0, cur_effect_src};     end
+        4'd4:  begin get_value = {23'd0, cur_vibrato};    get_src = {22'd0, cur_vibrato_src};    end
+        4'd5:  begin get_value = {23'd0, guide_enable};   get_src = {22'd0, guide_src};          end
+        4'd6:  begin get_value = {23'd0, test_mode};      get_src = {22'd0, test_src};           end
+        4'd7:  begin get_value = {17'd0, cur_brightness}; get_src = {22'd0, cur_brightness_src}; end
+        4'd8:  begin get_value = {17'd0, cur_wet};        get_src = {22'd0, cur_wet_src};        end
+        4'd9:  begin get_value = {17'd0, cur_bend};       get_src = {22'd0, cur_bend_src};       end
+        4'd10: begin get_value = {23'd0, cur_bypass};     get_src = {22'd0, cur_bypass_src};     end
+        default: ;
+        endcase
+    end
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            get_pending <= 1'b0; get_id_lat <= 4'd0;
+            get_val_lat <= 24'd0; get_src_lat <= 24'd0;
+        end else begin
+            if (get_set) begin
+                get_id_lat  <= get_id;
+                get_val_lat <= get_value;
+                get_src_lat <= get_src;
+                get_pending <= 1'b1;
+            end else if (get_ack) begin
+                get_pending <= 1'b0;
+            end
+        end
+    end
+
     // ---- 键位表 ----
     bt_key_table #(.BASE_NOTE(BASE_NOTE)) u_keytab (
         .clk(clk), .rst_n(rst_n),
@@ -260,10 +330,12 @@ module bt_app_link #(
             bt_vibrato <= 1'b0;
             test_mode <= 1'b0;
             guide_enable <= 1'b1;
+            guide_src <= 2'd2;
+            test_src  <= 2'd2;
         end else begin
             if (b_set) bt_vibrato <= b_val;
-            if (m_set) test_mode <= m_val;
-            if (l_set) guide_enable <= l_val;
+            if (m_set) begin test_mode <= m_val; test_src <= 2'd1; end
+            if (l_set) begin guide_enable <= l_val; guide_src <= 2'd1; end
         end
     end
 
@@ -341,13 +413,13 @@ module bt_app_link #(
     // ==================================================================
     // 上行：仲裁 → 组包 → 串口发
     // ==================================================================
-    wire [3:0] up_req = {st_req, nm_req, wr_req, ap_req};
-    wire [3:0] up_ack;
-    wire [1:0] up_sel;
+    wire [4:0] up_req = {get_req, st_req, nm_req, wr_req, ap_req};
+    wire [4:0] up_ack;
+    wire [2:0] up_sel;
     wire       fmt_req;
     wire       fmt_done;
 
-    bt_up_arb #(.N(4)) u_arb (
+    bt_up_arb #(.N(5)) u_arb (
         .clk(clk), .rst_n(rst_n),
         .src_req(up_req), .src_ack(up_ack), .sel(up_sel),
         .fmt_req(fmt_req), .fmt_done(fmt_done)
@@ -357,6 +429,7 @@ module bt_app_link #(
     assign wr_ack = up_ack[1];
     assign nm_ack = up_ack[2];
     assign st_ack = up_ack[3];
+    assign get_ack = up_ack[4];
 
     // 按仲裁结果做数据 mux。sel 从发起请求一直保持到 ack，期间不动，
     // 所以组包器采到的数据和它对应的源是一致的。
@@ -366,20 +439,26 @@ module bt_app_link #(
 
     always @(*) begin
         case (up_sel)
-        2'd0: begin
+        3'd0: begin
             u_msg = ap_msg; u_n0 = ap_n0; u_n1 = 24'd0; u_n2 = 24'd0;
             u_keys = kt_notes_w;        // KEY? 的回读数据走这里
         end
-        2'd1: begin
+        3'd1: begin
             u_msg = wr_msg; u_n0 = wr_n0; u_n1 = 24'd0; u_n2 = 24'd0;
             u_keys = 84'd0;
         end
-        2'd2: begin
+        3'd2: begin
             u_msg = nm_msg; u_n0 = nm_n0; u_n1 = nm_n1; u_n2 = nm_n2;
             u_keys = 84'd0;
         end
-        default: begin
+        3'd3: begin
             u_msg = st_msg; u_n0 = st_n0; u_n1 = st_n1; u_n2 = st_n2;
+            u_keys = 84'd0;
+        end
+        default: begin
+            // M_VAL = 10: "VAL,id,value,src"
+            u_msg = 4'd10; u_n0 = {20'd0, get_id_lat};
+            u_n1 = get_val_lat; u_n2 = get_src_lat;
             u_keys = 84'd0;
         end
         endcase

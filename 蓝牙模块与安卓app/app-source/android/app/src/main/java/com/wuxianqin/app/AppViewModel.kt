@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 data class PairedDevice(val name: String, val address: String)
+/** GET,id 的结果：value 是有效设定值，src 0=实体 1=手机 2=系统。 */
+data class DeviceParam(val value: Int, val src: Int)
 enum class Link { DISCONNECTED, CONNECTING, CHECKING, READY }
 enum class TransferPhase { IDLE, SENDING, RECEIVED, FAILED }
 /** 曲谱/录音传琴的四个阶段。RECEIVED 只代表设备确认收完，不代表已经在发声。 */
@@ -43,6 +45,7 @@ data class AppState(
     val clock: Long = 0,
     val busy: Boolean = false,
     val confirmed: Map<String, Int> = emptyMap(),
+    val deviceParams: Map<Int, DeviceParam> = emptyMap(),
     val demo: Boolean = false,
     val guitarReady: Boolean = false,
     val downloadedSong: Song? = null,
@@ -78,6 +81,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = application.getSharedPreferences("takes", 0)
     private var archiveHealthy=true
     private var scenesHealthy=true
+    private var paramPolling=false
+    private var paramReadbackSupported=true
+    private var paramTimeouts=0
+    private var pollIndex=0
+    private var pollJob: Job?=null
     private fun loadScenes() {
         runCatching {
             val saved=preferences.getString("scenes",null)
@@ -268,6 +276,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val protocol = attach(wire, token)
                 handshake(protocol)
                 if (token == generation) mutable.update { it.copy(link = Link.READY, notice = "连接成功，可以开始控制") }
+                if (token == generation) {
+                    paramReadbackSupported = true
+                    paramPolling = true
+                    startParamPolling()
+                    refreshParams()
+                }
             } catch (e: Exception) {
                 if (token == generation) disconnect("连接失败：${e.message ?: "请检查权限和设备"}")
             } finally { deadline?.cancel() }
@@ -331,9 +345,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 mutable.update { it.copy(diagnosis=it.diagnosis.failed(reason)) }
                 if (state.value.recording) stopRecording()
                 stopRepeat()
+                pollJob?.cancel(); pollJob=null; paramPolling=false; paramReadbackSupported=true
                 generation++
                 mutable.update { it.copy(link=Link.DISCONNECTED,busy=false,board=null,keys=null,
-                    confirmed=emptyMap(),version=null,guitarReady=false,downloadedSong=null,
+                    confirmed=emptyMap(),deviceParams=emptyMap(),version=null,guitarReady=false,downloadedSong=null,
                     transfer=TransferStatus(),notice=reason) }
             } },
             onLog = { line -> if(token==generation) log(line) }
@@ -432,6 +447,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun readKeys() = operation { it.execute(Command.of("KEY?")); notice("键位表已读取") }
+
+    /** 遥控页可见时打开；下载、录音、远程弹奏期间轮询会自动跳过。 */
+    fun setParamPolling(enabled: Boolean) {
+        paramPolling = enabled
+        if (!enabled) { pollJob?.cancel(); pollJob = null } else startParamPolling()
+    }
+    private fun startParamPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1500)
+                val s = state.value
+                if (!paramPolling || s.link != Link.READY || s.busy || s.recording) continue
+                val fc = s.features
+                if (fc != null && fc.state.value.mode != 0) continue
+                if (!paramReadbackSupported) continue
+                val id = pollIndex % 11
+                pollIndex++
+                queryParam(id)
+            }
+        }
+    }
+    private suspend fun queryParam(id: Int) {
+        val protocol = session ?: return
+        if (!paramReadbackSupported) return
+        when (val reply = runCatching { protocol.query(Command.of("GET", id)) }.getOrNull()) {
+            is Message.Value -> {
+                paramTimeouts = 0
+                mutable.update { it.copy(
+                    deviceParams = it.deviceParams + (id to DeviceParam(reply.value, reply.src))) }
+            }
+            is Message.Error -> if (reply.code == 2) {
+                paramReadbackSupported = false
+                notice("当前固件不支持参数回读，已停用自动刷新")
+            }
+            null -> {
+                paramTimeouts++
+                if (paramTimeouts >= 3) {
+                    paramReadbackSupported = false
+                    notice("参数回读无响应，已停用自动刷新；原有控制仍可用")
+                }
+            }
+            else -> Unit
+        }
+    }
+    fun refreshParams() {
+        if (!paramReadbackSupported) return
+        viewModelScope.launch {
+            for (id in 0..10) {
+                if (state.value.link != Link.READY) break
+                queryParam(id)
+            }
+        }
+    }
+    private fun paramIdFor(name: String): Int? = when (name) {
+        "T" -> 0; "V" -> 1; "O" -> 2; "F" -> 3; "B" -> 4; "L" -> 5; "M" -> 6
+        "BR" -> 7; "WD" -> 8; "PB" -> 9; "FXB" -> 10
+        else -> null
+    }
     fun applyKeys(values: List<Int>) {
         if(values.size!=12 || values.any { it !in 0..127 }) { notice("12 个键的音高都应在 0–127"); return }
         operation { protocol ->
@@ -504,6 +578,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             else "设备已接受 ${command.encode().trim()}"
                         })
                 }
+                if (token == generation) paramIdFor(command.name)?.let { queryParam(it) }
             } catch (e: Exception) {
                 if (token == generation && state.value.link == Link.READY) notice(e.message ?: "发送失败")
             } finally {
@@ -519,6 +594,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         if(state.value.recording) stopRecording()
         stopRepeat()
+        pollJob?.cancel(); pollJob=null; paramPolling=false; paramReadbackSupported=true
         generation++ // Fence callbacks and in-flight commands from the previous connection.
         detachFeatures()
         session?.close()
@@ -528,7 +604,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         connecting?.cancel()
         connecting = null
         mutable.update { it.copy(link = Link.DISCONNECTED, busy = false, version = null, demo=false, keys=null, guitarReady=false, downloadedSong=null,
-            board = null, stateAt = 0, confirmed = emptyMap(), transfer = TransferStatus(), notice = reason) }
+            board = null, stateAt = 0, confirmed = emptyMap(), deviceParams = emptyMap(), transfer = TransferStatus(), notice = reason) }
     }
 
     override fun onCleared() {

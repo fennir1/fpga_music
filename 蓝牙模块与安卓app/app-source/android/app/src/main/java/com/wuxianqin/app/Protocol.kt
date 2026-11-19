@@ -10,6 +10,7 @@ data class Command private constructor(val name: String, val args: List<Int>) {
         "PING" -> message == Message.Pong
         "VER" -> message is Message.Version
         "KEY?" -> message is Message.Keys
+        "GET" -> message is Message.Value && message.id == args[0]
         "SB" -> message == Message.Ready
         "SE" -> message is Message.Done
         else -> message == Message.Ok
@@ -44,6 +45,9 @@ data class Command private constructor(val name: String, val args: List<Int>) {
                 "F" -> (0..3).toSet()
                 "B", "M", "L" -> setOf(0, 1)
                 "S" -> setOf(0, 1, 2, 3, 4, 5, 8)
+                "BR", "WD", "PB" -> (0..127).toSet()
+                "FXB" -> setOf(0, 1)
+                "GET" -> (0..10).toSet()
                 "PING", "VER", "X" -> null
                 else -> throw IllegalArgumentException("不支持的命令：$name")
             }
@@ -67,6 +71,8 @@ sealed interface Message {
     data class NoteOff(val pitch: Int, val ms: Int) : Message
     data class Keys(val pitches: List<Int>) : Message
     data class Done(val count: Int) : Message
+    /** GET,id 的回读：value 是有效控制设定值，src 0=实体 1=手机 2=系统。 */
+    data class Value(val id: Int, val value: Int, val src: Int) : Message
 }
 
 object Protocol {
@@ -85,6 +91,11 @@ object Protocol {
             "VER" -> if (p.size == 2 && p[1].isNotBlank()) Message.Version(p[1]) else null
             "ERR" -> if (p.size == 2) Message.Error(num(1, 1..6) ?: return null) else null
             "DONE" -> if (p.size == 2) Message.Done(num(1, 1..255) ?: return null) else null
+            "VAL" -> if (p.size == 4) Message.Value(
+                num(1, 0..15) ?: return null,
+                num(2, 0..127) ?: return null,
+                num(3, 0..2) ?: return null
+            ) else null
             "STATE" -> if (p.size == 4) Message.State(
                 (num(1, 0..1) ?: return null) == 1,
                 num(2, 0..15) ?: return null, num(3, 0..65535) ?: return null

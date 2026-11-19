@@ -50,6 +50,20 @@ class ProtocolTest {
         assertEquals(listOf("x".repeat(63)), ("x".repeat(63) + "\n").mapNotNull { framer.accept(it.code) })
     }
 
+    @Test fun parameterCommandsAndValueReply() {
+        assertEquals("BR,64\n", Command.of("BR",64).encode())
+        assertEquals("WD,0\n", Command.of("WD",0).encode())
+        assertEquals("PB,127\n", Command.of("PB",127).encode())
+        assertEquals("FXB,1\n", Command.of("FXB",1).encode())
+        assertEquals("GET,9\n", Command.of("GET",9).encode())
+        assertThrows(IllegalArgumentException::class.java) { Command.of("BR",128) }
+        assertThrows(IllegalArgumentException::class.java) { Command.of("FXB",2) }
+        assertThrows(IllegalArgumentException::class.java) { Command.of("GET",11) }
+        assertEquals(Message.Value(9,64,1), Protocol.parse("VAL,9,64,1"))
+        assertEquals(Message.Value(0,6,2), Protocol.parse("VAL,0,6,2"))
+        assertTrue(Command.of("GET",9).accepts(Message.Value(9,64,1)))
+        assertFalse(Command.of("GET",9).accepts(Message.Value(8,64,1)))
+    }
     @Test fun eachCommandExpectsItsOwnReply() {
         assertFalse(Command.of("PING").accepts(Message.Ok))
         assertFalse(Command.of("V",96).accepts(Message.State(true,8,96)))
