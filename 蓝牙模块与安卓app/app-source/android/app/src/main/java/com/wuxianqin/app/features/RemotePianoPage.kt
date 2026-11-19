@@ -68,13 +68,17 @@ fun RemotePianoPage(controller: FeatureController) {
         Text("演奏音域", style = MaterialTheme.typography.labelLarge)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            OutlinedButton(onClick = { base -= 12 }, enabled = base > 24 && !state.busy) { Text("低八度") }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            OutlinedButton(onClick = { base -= 12 }, enabled = base > 24 && !state.busy,
+                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)
+                    .semantics { contentDescription = "降低一个八度" }) { Text("‹", style = MaterialTheme.typography.headlineSmall) }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(layout.rangeLabel, style = MaterialTheme.typography.titleLarge)
                 Text("${layout.keyCount} 个琴键 · 含黑键", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedButton(onClick = { base += 12 }, enabled = base < 84 && !state.busy) { Text("高八度") }
+            OutlinedButton(onClick = { base += 12 }, enabled = base < 84 && !state.busy,
+                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp)
+                    .semantics { contentDescription = "升高一个八度" }) { Text("›", style = MaterialTheme.typography.headlineSmall) }
         }
         PianoKeyboard(layout, enabled = false, onPress = { null }, onRelease = {},
             modifier = Modifier.fillMaxWidth().height(58.dp), showLabels = false)
@@ -114,7 +118,7 @@ private fun FullScreenPiano(controller: FeatureController, layout: PianoLayout, 
             onDispose {
                 controller.releaseAllNotes()
                 bars?.show(WindowInsetsCompat.Type.systemBars())
-                if (previousOrientation != null) activity?.requestedOrientation = previousOrientation
+                if (previousOrientation != null) activity.requestedOrientation = previousOrientation
             }
         }
         var menu by remember { mutableStateOf(false) }

@@ -6,7 +6,7 @@
 基准：`feat/poly-autoplay` 的 `d4659eaa2ea367e297329757d3ff9c77a0ec9dc8`。
 本分支不包含 Claude Code 尚未推送的本地改动，不修改 FPGA RTL、下载协议、录音转换或 AppViewModel。
 
-## 已实现，正在构建验证
+## 已实现并通过编译和单元测试
 
 - 保留六个主入口：连接、遥控、曲谱、键位、录音、演奏。
 - 手机琴键改为准备页：选择一／两个八度和起始音域。
@@ -24,10 +24,13 @@
 ## 验证状态
 
 - `git diff --check` 通过。
-- 已新增黑白键几何命中与跨八度／重复音高／槽位独立释放测试。
+- 共 46 项 JVM 单元测试通过，0 失败、0 错误、0 跳过。其中新增 7 项黑白键几何命中与跨八度／重复音高／槽位独立释放测试。
 - Android SDK 34、Build Tools 34.0.0、Gradle 8.7 已在执行环境准备。
-- 首次构建遇到 Maven 访问配置问题，正在调整执行环境代理并重试。
-- 当前尚未宣称编译通过、尚无验收通过的 APK、没有真实手机或 FPGA 上板验证。
+- 构建命令 `gradle --no-daemon --console=plain --max-workers=2 testDebugUnitTest assembleDebug` 通过。
+- 已生成 debug APK，并验证其签名；这不等于真实手机、蓝牙或 FPGA 上板验收。
+- 首次全套测试发现旧 ProtocolTest 把曲目 4 当作非法值，与原有 Protocol.kt 已支持 0–5 不一致；只更新了过时测试，未修改协议实现。
+- 执行环境的代理配置只保存在临时工具目录，未写入仓库。
+- APK 默认沿用 com.wuxianqin.app；调试签名可能不同于手机既有安装包。安装遇到签名不匹配时，应先处理原 App 数据和安装策略，不要默认卸载。
 
 ## 与 Claude Code 的合并边界
 
@@ -59,3 +62,9 @@
 - 不给远程键盘增加力度滑杆。
 - 不合并原有六个主页面。
 
+
+## 构建输出
+
+`蓝牙模块与安卓app/app-source/android/app/build/outputs/apk/debug/app-debug.apk`。
+构建所需 JDK 为 17 或兼容版本、Gradle 8.7、Android SDK 34、Build Tools 34.0.0。
+Android 工程没有原生 Gradle wrapper，本次使用独立安装的 Gradle，未引入远程 CI 或修改依赖版本。
