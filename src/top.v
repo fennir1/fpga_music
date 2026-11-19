@@ -366,6 +366,10 @@ module top #(
     wire bt_playback_set, bt_playback_run;
     wire [3:0] bt_playback_song, autoplay_song;
     wire [15:0] autoplay_tick;
+    wire download_valid;
+    wire [7:0] download_events, download_addr;
+    wire [15:0] download_fpt, download_length;
+    wire [35:0] download_word;
     bt_app_link #(
         .CLK_HZ(CLK_HZ),
         .BAUD(BT_BAUD),
@@ -391,6 +395,9 @@ module top #(
         .playback_set(bt_playback_set),
         .playback_run(bt_playback_run),
         .playback_select(bt_playback_song),
+        .download_valid(download_valid), .download_events(download_events),
+        .download_fpt(download_fpt), .download_length(download_length),
+        .download_addr(download_addr), .download_word(download_word),
         .event_valid(bt_alloc_valid),
         .key_gate(bt_alloc_gate),
         .key_on(bt_alloc_on),
@@ -460,6 +467,9 @@ module top #(
         .ext_playback_set(bt_playback_set),
         .ext_playback_run(bt_playback_run),
         .ext_playback_song(bt_playback_song),
+        .download_valid(download_valid), .download_events(download_events),
+        .download_fpt(download_fpt), .download_length(download_length),
+        .download_addr(download_addr), .download_word(download_word),
         .playback_inhibit(bt_playback_inhibit | test_autoplay_disable),
         .song_sel(autoplay_song),
         .tick_pos(autoplay_tick),

@@ -97,6 +97,21 @@ module bt_song_writer #(
     reg [15:0] fpt_r;        // 本次下载的速度
     reg [15:0] max_end;      // 最大的"起始+时长"，当作曲子总长交给 LCD
 
+    // Mirror the scheduler's lowest-free-slot allocation while receiving.
+    // This keeps over-capacity/polyphonic files from becoming a valid score.
+    reg [15:0] last_start;
+    reg [15:0] download_slot_end [0:11];
+    integer slot_i, clear_i;
+    reg download_has_slot;
+    reg [3:0] download_free_slot;
+    always @* begin
+        download_has_slot=0; download_free_slot=0;
+        for(slot_i=11;slot_i>=0;slot_i=slot_i-1)
+            if(download_slot_end[slot_i]<=a0[15:0]) begin
+                download_has_slot=1; download_free_slot=slot_i[3:0];
+            end
+    end
+
     // 本条事件的结束时刻，用来更新 max_end
     wire [16:0] ev_end = {1'b0, a0[15:0]} + {9'd0, a1[7:0]};
 
@@ -134,6 +149,8 @@ module bt_song_writer #(
             count     <= 8'd0;
             fpt_r     <= 16'd500;
             max_end   <= 16'd0;
+            last_start <= 0;
+            for(clear_i=0;clear_i<12;clear_i=clear_i+1) download_slot_end[clear_i]<=0;
         end else begin
             // wr_en 默认是单拍脉冲，下面需要的时候再抬起来
             wr_en <= 1'b0; load_begin <= 0; load_commit <= 0;
@@ -161,6 +178,8 @@ module bt_song_writer #(
                         fpt_r    <= a1[15:0];
                         count    <= 8'd0;
                         max_end  <= 16'd0;
+                        last_start <= 0;
+                        for(clear_i=0;clear_i<12;clear_i=clear_i+1) download_slot_end[clear_i]<=0;
                         // 立刻作废旧的那首：后面的写入马上就要盖掉它的内容
                         dl_valid <= 1'b0;
                         // 回 RDY 而不是 OK：手机看到 RDY 才开始发事件，
@@ -177,15 +196,17 @@ module bt_song_writer #(
                         reply(M_ERR, ERR_NOCTX);
                     end else if (arg_cnt != 3'd4) begin
                         reply(M_ERR, ERR_ARGS);
-                    end else if (!e_ok) begin
+                    end else if (!e_ok || a0[15:0]<last_start) begin
                         reply(M_ERR, ERR_RANGE);
-                    end else if (count >= expected) begin
+                    end else if (count >= expected || !download_has_slot) begin
                         reply(M_ERR, ERR_FULL);          // 比声明的还多
                     end else begin
                         wr_en   <= 1'b1;
                         wr_addr <= count;
                         wr_data <= {a0[15:0], a1[7:0], a2[6:0], a3[4:0]};
                         count   <= count + 8'd1;
+                        last_start <= a0[15:0];
+                        download_slot_end[download_free_slot] <= ev_end[15:0];
                         if (ev_end > {1'b0, max_end}) max_end <= ev_end[15:0];
                         // 成功收一条不回包：185 条全回会把上行塞满，
                         // 手机只要等最后的 DONE 就够了

@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Six built-in songs, ONE polyphonic scheduler and ONE shared score ROM.
+// Six built-ins plus one committed custom slot (6), sharing ONE polyphonic scheduler.
 // Existing top-level interface, button behavior and App playback control retained.
 module autoplay_player #(
     parameter integer CLK_HZ=50000000,
@@ -29,9 +29,14 @@ module autoplay_player #(
     output wire [3:0] guide_next_key0,guide_next_key1,
     input wire ext_playback_set,ext_playback_run,
     input wire [3:0] ext_playback_song,
-    input wire playback_inhibit
+    input wire playback_inhibit,
+    input wire download_valid,
+    input wire [7:0] download_events,
+    input wire [15:0] download_fpt, download_length,
+    output wire [7:0] download_addr,
+    input wire [35:0] download_word
 );
-    localparam [3:0] LAST_SONG=4'd5;
+    localparam [3:0] LAST_SONG=4'd5, DOWNLOAD_SONG=4'd6;
     localparam integer HOLD_W=(HOLD_CYCLES>1)?$clog2(HOLD_CYCLES+1):1;
     wire held,press_event,release_event;
     button_event #(.DEBOUNCE_CYCLES(DEBOUNCE_CYCLES),.PRESSED_LEVEL(PRESSED_LEVEL)) u_button(
@@ -42,6 +47,12 @@ module autoplay_player #(
     reg [HOLD_W-1:0] hold_count;
     reg long_handled,restart,song_end_d;
     wire playback_blocked=(playback_inhibit===1'b1);
+    wire download_ready=(download_valid===1'b1);
+    wire selected_download=(song_sel==DOWNLOAD_SONG);
+    wire ext_song_valid=(ext_playback_song<=LAST_SONG) ||
+                        (ext_playback_song==DOWNLOAD_SONG && download_ready);
+    wire [3:0] next_panel_song=(song_sel<LAST_SONG)?song_sel+4'd1:
+                              (song_sel==LAST_SONG && download_ready)?DOWNLOAD_SONG:4'd0;
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
             playing<=0;song_sel<=0;hold_count<=0;long_handled<=0;restart<=0;song_end_d<=0;
@@ -53,7 +64,7 @@ module autoplay_player #(
                 hold_count<=0;
                 if(release_event) begin
                     if(!long_handled && !playback_blocked) begin
-                        song_sel<=(song_sel>=LAST_SONG)?4'd0:song_sel+1'b1;
+                        song_sel<=next_panel_song;
                         restart<=1;
                     end
                     long_handled<=0;
@@ -66,11 +77,17 @@ module autoplay_player #(
             end
             // Invalid built-in IDs never alias an unrelated song.
             if(ext_playback_set===1'b1 &&
-               (!ext_playback_run || (!playback_blocked && ext_playback_song<=LAST_SONG))) begin
+               (!ext_playback_run || (!playback_blocked && ext_song_valid))) begin
                 if(ext_playback_run) song_sel<=ext_playback_song;
                 playing<=ext_playback_run;restart<=1;
             end
             if(playback_blocked && playing) begin playing<=0;restart<=1;end
+            // SB/SA/reset invalidates slot 6; never leave an empty slot selected.
+            // An explicit same-cycle start of a valid built-in still wins.
+            if(selected_download && !download_ready &&
+               !(ext_playback_set===1'b1 && ext_playback_run && !playback_blocked && ext_song_valid)) begin
+                song_sel<=0;playing<=0;restart<=1;
+            end
         end
     end
 
@@ -81,9 +98,9 @@ module autoplay_player #(
     wire [3:0] core_next0,core_next1;
     wire core_end,core_frame_valid;
     reg seq_ready,exclusive_active_d;
-    wire audible_run=playing && !restart;
+    wire audible_run=playing && !restart && (!selected_download || download_ready);
     // Preserve hand-priority overlay for the four original monophonic scores.
-    // Polyphonic scores 4/5 reserve all allocator input slots as before.
+    // Polyphonic scores 4/5 and downloaded slot 6 reserve all input slots.
     wire exclusive_active=playing && song_sel>=4'd4;
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin seq_ready<=0;exclusive_active_d<=0;end
@@ -103,6 +120,9 @@ module autoplay_player #(
     autoplay_poly_sequencer u_seq(
         .clk(clk),.rst_n(rst_n),.sample_ce(sample_ce),.song_sel(song_sel),
         .run(audible_run),.restart(restart),.loop_en(LOOP_ENABLE!=0),
+        .download_valid(download_valid),.download_events(download_events),
+        .download_fpt(download_fpt),.download_length(download_length),
+        .download_addr(download_addr),.download_word(download_word),
         .seq_gate(core_gate),.seq_on(core_on),.seq_off(core_off),
         .seq_notes(core_notes),.seq_vels(core_vels),
         .guide_mask(core_guide),.guide_on(core_guide_on),.guide_velocities(core_guide_vels),

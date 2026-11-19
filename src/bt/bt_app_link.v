@@ -73,7 +73,13 @@ module bt_app_link #(
     output wire playback_set,
     output wire playback_run,
     output wire [3:0] playback_select,
-    output wire playback_inhibit
+    output wire playback_inhibit,
+    // Shared custom slot 6: metadata and one synchronous playback read port.
+    output wire download_valid,
+    output wire [7:0] download_events,
+    output wire [15:0] download_fpt, download_length,
+    input wire [7:0] download_addr,
+    output reg [35:0] download_word
 );
 
     // ==================================================================
@@ -127,6 +133,34 @@ module bt_app_link #(
             end else millisecond_div<=millisecond_div+1'b1;
             // PING / XP is the App handshake and must repeat at least every 5 s.
             if(handshake)begin link_connected<=1;heartbeat_ms<=HEARTBEAT_TIMEOUT_MS[12:0];end
+        end
+    end
+
+    // The former rst_n && link_connected directly reset the entire uplink.
+    // In the supplied netlist that one LUT drove 473 asynchronous CLEAR pins.
+    // Keep asynchronous assertion on link loss, but distribute reset through
+    // four registered leaves. All leaves release together after two clk edges.
+    // Preserve the equivalent leaf registers so synthesis does not merge them.
+    // These are reset signals, not clocks; every uplink block still uses clk.
+    wire uplink_reset_n = rst_n && link_connected;
+    reg uplink_release /* synthesis syn_preserve=1 */;
+    reg uplink_mon_rst_n /* synthesis syn_preserve=1 */;
+    reg uplink_state_arb_rst_n /* synthesis syn_preserve=1 */;
+    reg uplink_fmt_rst_n /* synthesis syn_preserve=1 */;
+    reg uplink_tx_rst_n /* synthesis syn_preserve=1 */;
+    always @(posedge clk or negedge uplink_reset_n) begin
+        if(!uplink_reset_n) begin
+            uplink_release <= 1'b0;
+            uplink_mon_rst_n <= 1'b0;
+            uplink_state_arb_rst_n <= 1'b0;
+            uplink_fmt_rst_n <= 1'b0;
+            uplink_tx_rst_n <= 1'b0;
+        end else begin
+            uplink_release <= 1'b1;
+            uplink_mon_rst_n <= uplink_release;
+            uplink_state_arb_rst_n <= uplink_release;
+            uplink_fmt_rst_n <= uplink_release;
+            uplink_tx_rst_n <= uplink_release;
         end
     end
 
@@ -202,10 +236,19 @@ module bt_app_link #(
         .arg_cnt(arg_cnt), .ok(parse_ok),
         .load_begin(load_begin), .load_commit(load_commit),
         .wr_en(wr_en), .wr_addr(wr_addr), .wr_data(wr_data),
-        .dl_valid(), .dl_events(), .dl_fpt(), .dl_length(),
+        .dl_valid(download_valid), .dl_events(download_events),
+        .dl_fpt(download_fpt), .dl_length(download_length),
         .reply_req(wr_req), .reply_msg(wr_msg), .reply_n0(wr_n0),
         .reply_ack(wr_ack)
     );
+
+    // No reset on RAM contents: download_valid prevents reading partial/stale data.
+    // Download and playback share sys_clk; the scheduler accounts for this read latency.
+    reg [35:0] download_mem [0:255] /* synthesis syn_ramstyle="block_ram" */;
+    always @(posedge clk) begin
+        if(rst_n && wr_en) download_mem[wr_addr] <= wr_data;
+        download_word <= download_mem[download_addr];
+    end
 
     wire        kt_wr_en;
     wire [3:0]  kt_idx;
@@ -231,7 +274,7 @@ module bt_app_link #(
         .ovf_pulse(line_ovf),
         .song_sel(playback_select), .run(playback_run), .restart(playback_set),
         .local_song_next(1'b0), .local_play_toggle(1'b0),
-        .dl_valid(1'b0),
+        .dl_valid(download_valid),
         .kt_wr_en(kt_wr_en), .kt_idx(kt_idx), .kt_pitch(kt_pitch),
         .kt_notes(kt_notes_w),
         .t_set(t_set), .t_val(t_val),
@@ -312,7 +355,7 @@ module bt_app_link #(
     wire        nm_ack;
 
     bt_note_monitor #(.CLK_HZ(CLK_HZ)) u_mon (
-        .clk(clk), .rst_n(rst_n && link_connected),
+        .clk(clk), .rst_n(uplink_mon_rst_n),
         .on(event_valid ? key_on : 12'd0), .off(previous_gate & ~key_gate),
         .notes(key_notes), .vels(key_velocities),
         .req(nm_req), .msg(nm_msg),
@@ -328,7 +371,7 @@ module bt_app_link #(
     bt_status_snapshot #(
         .CLK_HZ(CLK_HZ), .PERIOD_MS(STATE_PERIOD_MS)
     ) u_state (
-        .clk(clk), .rst_n(rst_n && link_connected),
+        .clk(clk), .rst_n(uplink_state_arb_rst_n),
         .tick_pos(playback_tick), .song_sel(playback_song), .run(playback_running),
         .req(st_req), .msg(st_msg),
         .n0(st_n0), .n1(st_n1), .n2(st_n2), .ack(st_ack)
@@ -344,7 +387,7 @@ module bt_app_link #(
     wire       fmt_done;
 
     bt_up_arb #(.N(4)) u_arb (
-        .clk(clk), .rst_n(rst_n && link_connected),
+        .clk(clk), .rst_n(uplink_state_arb_rst_n),
         .src_req(up_req), .src_ack(up_ack), .sel(up_sel),
         .fmt_req(fmt_req), .fmt_done(fmt_done)
     );
@@ -387,7 +430,7 @@ module bt_app_link #(
     wire       fmt_busy;
 
     bt_uplink_fmt u_fmt (
-        .clk(clk), .rst_n(rst_n && link_connected),
+        .clk(clk), .rst_n(uplink_fmt_rst_n),
         .req(fmt_req), .msg(u_msg), .n0(u_n0), .n1(u_n1), .n2(u_n2),
         .keys(u_keys),
         .out_valid(fmt_valid), .out_data(fmt_data), .out_ready(fmt_ready),
@@ -399,14 +442,14 @@ module bt_app_link #(
     wire s1_ready_unused;
     wire mux_valid, mux_busy; wire [7:0] mux_data; wire mux_ready;
     feature_tx_mux u_feature_mux (
-        .clk(clk), .rst_n(rst_n && link_connected),
+        .clk(clk), .rst_n(uplink_tx_rst_n),
         .old_valid(fmt_valid), .old_data(fmt_data), .old_busy(fmt_busy), .old_ready(fmt_ready),
         .feature_valid(feature_valid), .feature_data(feature_data), .feature_busy(feature_busy), .feature_ready(feature_tx_ready),
         .out_valid(mux_valid), .out_data(mux_data), .out_busy(mux_busy), .out_ready(mux_ready)
     );
 
     bt_tx_arb #(.CLK_HZ(CLK_HZ), .BAUD(BAUD)) u_txa (
-        .clk(clk), .rst_n(rst_n && link_connected),
+        .clk(clk), .rst_n(uplink_tx_rst_n),
         .s0_valid(mux_valid), .s0_data(mux_data),
         .s0_busy(mux_busy), .s0_ready(mux_ready),
         .s1_valid(1'b0), .s1_data(8'd0),

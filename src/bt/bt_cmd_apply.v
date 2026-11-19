@@ -50,7 +50,7 @@ module bt_cmd_apply #(
     input  wire        local_song_next,
     input  wire        local_play_toggle,
 
-    // 下载槽是否可用：S,8 的前提
+    // Download validity for custom autoplay slot S,6.
     input  wire        dl_valid,
 
     // ---- 键位表 → bt_key_table ----
@@ -139,10 +139,10 @@ module bt_cmd_apply #(
     wire b_ok = one_arg && (a0 >= 16'sd0)   && (a0 <= 16'sd1);
     wire m_ok = one_arg && (a0 >= 16'sd0)   && (a0 <= 16'sd1);
     wire l_ok = one_arg && (a0 >= 16'sd0)   && (a0 <= 16'sd1);
-    // S,n: built-in song IDs are inclusive; 8 is the download slot.
+    // S,n: built-ins remain 0..5; custom slot is 6, matching US,6.
     wire s_builtin = one_arg && (a0 >= 16'sd0) &&
                      (a0 <= $signed({12'd0, LAST_BUILTIN_SONG}));
-    wire s_download= one_arg && (a0 == 16'sd8);
+    wire s_download= one_arg && (a0 == 16'sd6);
     // KEY,idx,pitch
     wire key_ok = (arg_cnt == 3'd2) && (a0 >= 16'sd0) && (a0 <= 16'sd11) &&
                                        (a1 >= 16'sd0) && (a1 <= 16'sd127);
@@ -250,7 +250,7 @@ module bt_cmd_apply #(
                              reply(M_OK, 24'd0);
                          end else if (s_download) begin
                              if (dl_valid) begin
-                                 song_sel <= 4'd8;
+                                 song_sel <= 4'd6;
                                  run      <= 1'b1;
                                  restart  <= 1'b1;
                                  reply(M_OK, 24'd0);
