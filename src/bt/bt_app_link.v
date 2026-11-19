@@ -5,7 +5,9 @@ module bt_app_link #(
     parameter integer BAUD = 9600,
     parameter integer BASE_NOTE = 60,
     parameter integer STATE_PERIOD_MS = 500,
-    parameter integer HEARTBEAT_TIMEOUT_MS = 5000,
+    // Reference App does not send idle/recording heartbeats. Zero disables
+    // that application-session timeout; remote notes keep their own watchdog.
+    parameter integer HEARTBEAT_TIMEOUT_MS = 0,
     parameter integer REMOTE_DRUM_ENABLE = 0,
     parameter integer AUTOPLAY_CONTROL_ENABLE = 0,
     parameter [3:0] LAST_BUILTIN_SONG = 4'd3
@@ -59,6 +61,16 @@ module bt_app_link #(
     output wire signed [3:0] o_val,
     output wire [1:0] f_val,
     output reg bt_vibrato, guide_enable,
+    output reg [1:0] bt_vibrato_src,
+    output wire br_set,wd_set,pb_set,fxb_set,fxb_val,
+    output wire [6:0] br_val,wd_val,pb_val,
+    input wire [2:0] cur_timbre,
+    input wire [6:0] cur_volume,cur_brightness,cur_wet,cur_bend,
+    input wire signed [3:0] cur_octave,
+    input wire [1:0] cur_effect,
+    input wire cur_vibrato,cur_bypass,
+    input wire [1:0] cur_timbre_src,cur_volume_src,cur_octave_src,cur_effect_src,
+    input wire [1:0] cur_vibrato_src,cur_brightness_src,cur_wet_src,cur_bend_src,cur_bypass_src,
     output wire test_mode,
     // Single authoritative state in top/u_test_mode; M commands are pulses.
     input wire system_test_mode,
@@ -74,7 +86,7 @@ module bt_app_link #(
     output wire playback_run,
     output wire [3:0] playback_select,
     output wire playback_inhibit,
-    // Shared custom slot 6: metadata and one synchronous playback read port.
+    // Shared custom slot 8: metadata and one synchronous playback read port.
     output wire download_valid,
     output wire [7:0] download_events,
     output wire [15:0] download_fpt, download_length,
@@ -118,23 +130,37 @@ module bt_app_link #(
     wire [2:0]  arg_cnt;
     wire        parse_ok;
     wire parsed_valid;
-    wire handshake=parsed_valid && parse_ok && arg_cnt==0 &&
-        (cmd_code==32'h50494e47 || cmd_code==32'h58500000);
-    wire cmd_valid=parsed_valid && (link_connected || handshake);
-    reg [31:0] millisecond_div;
-    reg [12:0] heartbeat_ms;
+    reg [2:0] dispatch_delay;
+    // Let the registered uplink-reset leaves release before the first command.
+    // Parser fields remain stable until the next UART line is parsed.
+    wire cmd_valid=(parsed_valid && link_connected) || dispatch_delay==1;
     always @(posedge clk or negedge rst_n)begin
-        if(!rst_n)begin link_connected<=0;millisecond_div<=0;heartbeat_ms<=0;end
-        else begin
-            if(millisecond_div==CLK_HZ/1000-1)begin
-                millisecond_div<=0;
-                if(heartbeat_ms!=0)heartbeat_ms<=heartbeat_ms-1'b1;
-                else link_connected<=0;
-            end else millisecond_div<=millisecond_div+1'b1;
-            // PING / XP is the App handshake and must repeat at least every 5 s.
-            if(handshake)begin link_connected<=1;heartbeat_ms<=HEARTBEAT_TIMEOUT_MS[12:0];end
-        end
+        if(!rst_n)dispatch_delay<=0;
+        else if(parsed_valid && !link_connected)dispatch_delay<=4;
+        else if(dispatch_delay!=0)dispatch_delay<=dispatch_delay-1'b1;
     end
+    generate if(HEARTBEAT_TIMEOUT_MS>0)begin : g_session_timeout
+        reg [31:0] millisecond_div;
+        reg [12:0] heartbeat_ms;
+        always @(posedge clk or negedge rst_n)begin
+            if(!rst_n)begin link_connected<=0;millisecond_div<=0;heartbeat_ms<=0;end
+            else begin
+                if(millisecond_div==CLK_HZ/1000-1)begin
+                    millisecond_div<=0;
+                    if(heartbeat_ms!=0)heartbeat_ms<=heartbeat_ms-1'b1;
+                    else link_connected<=0;
+                end else millisecond_div<=millisecond_div+1'b1;
+                if(parsed_valid)begin
+                    link_connected<=1;heartbeat_ms<=HEARTBEAT_TIMEOUT_MS[12:0];
+                end
+            end
+        end
+    end else begin : g_reference_session
+        always @(posedge clk or negedge rst_n)begin
+            if(!rst_n)link_connected<=0;
+            else if(parsed_valid)link_connected<=1;
+        end
+    end endgenerate
 
     // The former rst_n && link_connected directly reset the entire uplink.
     // In the supplied netlist that one LUT drove 473 asynchronous CLEAR pins.
@@ -190,6 +216,7 @@ module bt_app_link #(
     wire load_begin, load_commit;
     localparam [31:0] CMD_SONG = 32'h53000000, CMD_STOP = 32'h58000000;
     wire playback_cmd = (cmd_code == CMD_SONG) || (cmd_code == CMD_STOP);
+    reg get_pending;
     wire game_restricted_cmd = (session_state==1 || session_state==2) &&
         (cmd_code == 32'h4B455900 ||
          cmd_code == 32'h53420000 || cmd_code == 32'h45000000 ||
@@ -200,7 +227,9 @@ module bt_app_link #(
         ((AUTOPLAY_CONTROL_ENABLE == 0) || !audio_rst_n ||
          ((cmd_code == CMD_SONG) && playback_inhibit));
     wire blocked_cmd = playback_blocked || game_restricted_cmd ||
-        ((game_running || performance_mode != 0) && cmd_code == 32'h4D000000 && a0 != 0);
+        (cmd_code==32'h47455400 && get_pending) ||
+        (cmd_code==32'h4D000000 && a0!=0 &&
+         (session_state==1 || session_state==2 || !audio_rst_n || performance_mode!=0));
     wire [7:0] remote_gate, remote_on, remote_off;
     wire [55:0] remote_notes, remote_velocities;
     wire signed [15:0] drum_sample;
@@ -221,6 +250,7 @@ module bt_app_link #(
         .load_begin(load_begin), .load_write(wr_en), .load_commit(load_commit),
         .load_count(a0[7:0]), .load_fpt(a1[15:0]), .load_addr(wr_addr),
         .load_start(wr_data[35:20]), .load_duration(wr_data[19:12]), .load_pitch(wr_data[11:5]),
+        .download_available(download_valid),
         .custom_valid(), .load_error(), .performance_mode(performance_mode),
         .game_running(game_running), .game_finished(), .guide_mask(guide_mask), .guide_next_key(guide_next_key),
         .guide_ticks_to_target(guide_ticks_to_target), .guide_beat(guide_beat), .game_hit(), .game_wrong(), .game_miss(),
@@ -261,6 +291,14 @@ module bt_app_link #(
     wire        ap_ack;
 
     wire b_set, b_val, m_set, m_val, l_set, l_val;
+    reg [1:0] guide_src,test_src;
+    reg previous_test;
+    reg [2:0] remote_test_age;
+    wire get_set,get_ack;
+    wire [3:0] get_id;
+    reg [3:0] get_id_lat;
+    reg [6:0] get_val_lat,get_value;
+    reg [1:0] get_src_lat,get_src;
     assign test_mode = system_test_mode;
     assign test_mode_cmd_set = m_set;
     assign test_mode_cmd_value = m_val;
@@ -268,9 +306,12 @@ module bt_app_link #(
 
     bt_cmd_apply #(.LAST_BUILTIN_SONG(LAST_BUILTIN_SONG)) u_apply (
         .clk(clk), .rst_n(rst_n),
-        .cmd_valid(cmd_valid && !feature_claim), .blocked_cmd(blocked_cmd), .song_end(1'b0), .cmd_code(cmd_code),
+        // M keeps its ordinary OK/ERR response while session_control owns TEST.
+        .cmd_valid(cmd_valid && (!feature_claim || cmd_code==32'h4D000000)),
+        .blocked_cmd(blocked_cmd), .song_end(1'b0), .cmd_code(cmd_code),
         .a0(a0), .a1(a1),
         .ok(parse_ok), .arg_cnt(arg_cnt),
+        .test_mode(test_mode),
         .ovf_pulse(line_ovf),
         .song_sel(playback_select), .run(playback_run), .restart(playback_set),
         .local_song_next(1'b0), .local_play_toggle(1'b0),
@@ -284,9 +325,39 @@ module bt_app_link #(
         .b_set(b_set), .b_val(b_val),
         .m_set(m_set), .m_val(m_val),
         .l_set(l_set), .l_val(l_val),
+        .br_set(br_set),.br_val(br_val),.wd_set(wd_set),.wd_val(wd_val),
+        .pb_set(pb_set),.pb_val(pb_val),.fxb_set(fxb_set),.fxb_val(fxb_val),
+        .get_set(get_set),.get_id(get_id),
         .reply_req(ap_req), .reply_msg(ap_msg), .reply_n0(ap_n0),
         .reply_ack(ap_ack)
     );
+
+    // Snapshot the effective target values, rather than audio slew outputs.
+    wire signed [3:0] octave_encoded=cur_octave+4'sd2;
+    always @*begin
+        get_value=0;get_src=2;
+        case(get_id)
+            0:begin get_value={4'd0,cur_timbre};get_src=cur_timbre_src;end
+            1:begin get_value=cur_volume;get_src=cur_volume_src;end
+            2:begin get_value={3'd0,octave_encoded};get_src=cur_octave_src;end
+            3:begin get_value={5'd0,cur_effect};get_src=cur_effect_src;end
+            4:begin get_value={6'd0,cur_vibrato};get_src=cur_vibrato_src;end
+            5:begin get_value={6'd0,guide_enable};get_src=guide_src;end
+            6:begin get_value={6'd0,test_mode};get_src=test_src;end
+            7:begin get_value=cur_brightness;get_src=cur_brightness_src;end
+            8:begin get_value=cur_wet;get_src=cur_wet_src;end
+            9:begin get_value=cur_bend;get_src=cur_bend_src;end
+           10:begin get_value={6'd0,cur_bypass};get_src=cur_bypass_src;end
+            default:begin end
+        endcase
+    end
+    always @(posedge clk or negedge uplink_state_arb_rst_n)begin
+        if(!uplink_state_arb_rst_n)begin
+            get_pending<=0;get_id_lat<=0;get_val_lat<=0;get_src_lat<=2;
+        end else if(get_set)begin
+            get_pending<=1;get_id_lat<=get_id;get_val_lat<=get_value;get_src_lat<=get_src;
+        end else if(get_ack)get_pending<=0;
+    end
 
     // ---- 键位表 ----
     bt_key_table #(.BASE_NOTE(BASE_NOTE)) u_keytab (
@@ -300,9 +371,18 @@ module bt_app_link #(
         if (!rst_n) begin
             bt_vibrato <= 1'b0;
             guide_enable <= 1'b1;
+            bt_vibrato_src<=2;guide_src<=2;test_src<=2;previous_test<=0;remote_test_age<=0;
         end else begin
-            if (b_set) bt_vibrato <= b_val;
-            if (l_set) guide_enable <= l_val;
+            if(b_set)begin bt_vibrato<=b_val;bt_vibrato_src<=1;end
+            if(l_set)begin guide_enable<=l_val;guide_src<=1;end
+            previous_test<=test_mode;
+            if(remote_test_age!=0)remote_test_age<=remote_test_age-1'b1;
+            if(cmd_valid && parse_ok &&
+               (cmd_code==32'h4D000000 || cmd_code==32'h554D0000 ||
+                cmd_code==32'h55430000 || cmd_code==32'h58530000 || cmd_code==32'h58410000))
+                remote_test_age<=4;
+            if(test_mode!=previous_test)
+                test_src<=!link_connected ? 2'd2 : remote_test_age!=0 ? 2'd1 : 2'd0;
         end
     end
 
@@ -380,13 +460,13 @@ module bt_app_link #(
     // ==================================================================
     // 上行：仲裁 → 组包 → 串口发
     // ==================================================================
-    wire [3:0] up_req = {st_req, nm_req, wr_req, ap_req};
-    wire [3:0] up_ack;
-    wire [1:0] up_sel;
+    wire [4:0] up_req = {get_pending,st_req,nm_req,wr_req,ap_req};
+    wire [4:0] up_ack;
+    wire [2:0] up_sel;
     wire       fmt_req;
     wire       fmt_done;
 
-    bt_up_arb #(.N(4)) u_arb (
+    bt_up_arb #(.N(5)) u_arb (
         .clk(clk), .rst_n(uplink_state_arb_rst_n),
         .src_req(up_req), .src_ack(up_ack), .sel(up_sel),
         .fmt_req(fmt_req), .fmt_done(fmt_done)
@@ -396,6 +476,7 @@ module bt_app_link #(
     assign wr_ack = up_ack[1] || !link_connected;
     assign nm_ack = up_ack[2];
     assign st_ack = up_ack[3];
+    assign get_ack = up_ack[4];
 
     // 按仲裁结果做数据 mux。sel 从发起请求一直保持到 ack，期间不动，
     // 所以组包器采到的数据和它对应的源是一致的。
@@ -405,21 +486,25 @@ module bt_app_link #(
 
     always @(*) begin
         case (up_sel)
-        2'd0: begin
+        3'd0: begin
             u_msg = ap_msg; u_n0 = ap_n0; u_n1 = 24'd0; u_n2 = 24'd0;
             u_keys = kt_notes_w;        // KEY? 的回读数据走这里
         end
-        2'd1: begin
+        3'd1: begin
             u_msg = wr_msg; u_n0 = wr_n0; u_n1 = 24'd0; u_n2 = 24'd0;
             u_keys = 84'd0;
         end
-        2'd2: begin
+        3'd2: begin
             u_msg = nm_msg; u_n0 = nm_n0; u_n1 = nm_n1; u_n2 = nm_n2;
             u_keys = 84'd0;
         end
-        default: begin
+        3'd3: begin
             u_msg = st_msg; u_n0 = st_n0; u_n1 = st_n1; u_n2 = st_n2;
             u_keys = 84'd0;
+        end
+        default: begin
+            u_msg=4'd10;u_n0={20'd0,get_id_lat};u_n1={17'd0,get_val_lat};u_n2={22'd0,get_src_lat};
+            u_keys=84'd0;
         end
         endcase
     end

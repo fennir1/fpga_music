@@ -20,7 +20,8 @@ module octave_control #(
     output reg octave_changed,
     output wire at_min, at_max,
     output wire [11:0] note_valid,
-    output wire range_error
+    output wire range_error,
+    output reg  [1:0] src          // 0=实体 1=蓝牙 2=系统默认
 );
     // Wide signed arithmetic prevents negative offsets wrapping as unsigned MIDI.
     // Configured range is -10..10 octaves; sum range is then -120..247.
@@ -40,20 +41,24 @@ module octave_control #(
         if (!rst_n) begin
             octave_offset <= DEFAULT_OCTAVE;
             octave_changed <= 1'b0;
+            src <= 2'd2;
         end else begin
             octave_changed <= 1'b0;
             if (ext_set === 1'b1) begin
                 octave_offset <= ext_octave_clamped;
                 octave_changed <= (octave_offset != ext_octave_clamped);
+                src <= 2'd1;
             end else begin
                 case ({up_event, down_event})
                     2'b10: if ($signed(octave_offset) < MAX_OCTAVE) begin
                         octave_offset <= octave_offset + 8'sd1;
                         octave_changed <= 1'b1;
+                        src <= 2'd0;
                     end
                     2'b01: if ($signed(octave_offset) > MIN_OCTAVE) begin
                         octave_offset <= octave_offset - 8'sd1;
                         octave_changed <= 1'b1;
+                        src <= 2'd0;
                     end
                     default: ;
                 endcase
@@ -86,4 +91,5 @@ module octave_control #(
     end
 `endif
 endmodule
+
 

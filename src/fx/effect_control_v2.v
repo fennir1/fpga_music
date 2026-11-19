@@ -42,8 +42,15 @@ module effect_control_v2 (
     input  wire       effect_ready,
     input wire ext_set, force_bypass,
     input wire [1:0] ext_value,
+    // 蓝牙 FXB：直接设/清旁路，不改已选效果类型
+    input  wire       bypass_set,
+    input  wire       bypass_val,
     output reg  [1:0] requested_mode,
     output reg  [1:0] effect_mode,
+    output wire [1:0] selected_mode_out,
+    output wire       bypass_state,
+    output reg  [1:0] mode_src,
+    output wire [1:0] bypass_src,
     output reg        mode_changed,
     output wire       wet_mute,
     output wire       switching
@@ -53,6 +60,7 @@ module effect_control_v2 (
     // `bypass`, not in this register.
     reg [1:0] selected_mode;
     reg       bypass;          // 1 = dry only
+    reg [1:0] bypass_source;
 
     // Effect-type cycle: DELAY -> REVERB -> CHORUS -> DELAY.
     function [1:0] next_type_mode;
@@ -66,18 +74,23 @@ module effect_control_v2 (
         end
     endfunction
 
-    wire [1:0] sel_next    = next_event ? next_type_mode(selected_mode)
-                                        : selected_mode;
-    wire       bypass_next = bypass_toggle ? ~bypass : bypass;
+    wire [1:0] sel_next = (ext_set === 1'b1 && ext_value!=0) ? ext_value :
+                         next_event ? next_type_mode(selected_mode) : selected_mode;
+    wire bypass_next = (bypass_set === 1'b1) ? bypass_val :
+                       (ext_set === 1'b1) ? (ext_value==0) :
+                       bypass_toggle ? ~bypass : bypass;
+
+    // 回读：已选效果类型、当前有效旁路（测试模式强制旁路）
+    assign selected_mode_out = selected_mode;
+    assign bypass_state      = force_bypass ? 1'b1 : bypass;
+    assign bypass_src        = force_bypass ? 2'd2 : bypass_source;
 
     // A type press while bypassed only updates selected_mode; it must not
     // bring the wet path up.  A bypass press requests either dry or the
     // selected effect.
-    wire [1:0] desired_request =
-        (ext_set === 1'b1) ? ext_value :
-        bypass_toggle ? (bypass_next ? 2'd0 : sel_next) :
-        next_event    ? (bypass      ? 2'd0 : sel_next) :
-                    requested_mode;
+    // F,n sends ext_set and bypass_set together: use the NEW selected type.
+    // Keep the stored request intact under a temporary test-mode bypass.
+    wire [1:0] desired_request = bypass_next ? 2'd0 : sel_next;
 
     wire [1:0] request_now =
         (force_bypass === 1'b1) ? 2'd0 : desired_request;
@@ -93,6 +106,8 @@ module effect_control_v2 (
             bypass         <= 1'b1; // start dry
             requested_mode <= 2'd0;
             effect_mode    <= 2'd0;
+            mode_src       <= 2'd2;
+            bypass_source  <= 2'd2;
             mode_changed   <= 1'b0;
         end else begin
             mode_changed <= 1'b0;
@@ -100,16 +115,23 @@ module effect_control_v2 (
             if (ext_set === 1'b1) begin
                 if (ext_value != 2'd0)
                     selected_mode <= ext_value;
+                if(ext_value!=0)mode_src <= 2'd1;
             end else if (next_event) begin
                 selected_mode <= sel_next;
+                mode_src      <= 2'd0;
             end
 
-            if (ext_set === 1'b1)
+            if (bypass_set || ext_set) bypass_source <= 2'd1;
+            else if (bypass_toggle)    bypass_source <= 2'd0;
+
+            if (bypass_set === 1'b1)
+                bypass <= bypass_val;
+            else if (ext_set === 1'b1)
                 bypass <= (ext_value == 2'd0);
             else if (bypass_toggle)
                 bypass <= bypass_next;
 
-            if (next_event || bypass_toggle || (ext_set === 1'b1))
+            if (next_event || bypass_toggle || bypass_set || (ext_set === 1'b1))
                 requested_mode <= desired_request;
 
             // Only commit when the wet path has reached silence, so the old
@@ -122,4 +144,5 @@ module effect_control_v2 (
     end
 
 endmodule
+
 

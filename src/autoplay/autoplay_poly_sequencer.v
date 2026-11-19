@@ -31,7 +31,7 @@ module autoplay_poly_sequencer (
         .frames_per_tick(info_fpt), .length_ticks(info_length), .finish_tick(info_finish)
     );
     reg use_download;
-    wire select_download=(song_sel==4'd6 && download_valid===1'b1);
+    wire select_download=(song_sel==4'd8 && download_valid===1'b1);
     reg [9:0] base_addr;
     reg [7:0] song_events;
     reg [15:0] frames_per_tick, finish_tick;

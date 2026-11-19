@@ -181,6 +181,14 @@ module top #(
     wire [6:0] bt_v_value;
     wire signed [3:0] bt_o_value;
     wire [1:0] bt_f_value;
+    wire bt_br_set,bt_wd_set,bt_pb_set,bt_fxb_set,bt_fxb_value;
+    wire [6:0] bt_br_value,bt_wd_value,bt_pb_value;
+    wire [6:0] br_setting,wd_setting,pb_setting;
+    wire [1:0] br_src,wd_src,pb_src,timbre_src,volume_src,octave_src,bt_vibrato_src;
+    wire [1:0] fx_selected_mode,fx_mode_src,fx_bypass_src;
+    wire fx_bypass_state;
+    wire [6:0] master_volume;
+    wire vibrato_held;
     wire bt_vibrato, bt_test_mode, bt_game_running;
     // TEST_MODE_MINIMAL_INTEGRATION: one state shared by key and Bluetooth.
     wire test_mode, test_mode_cmd_set, test_mode_cmd_value;
@@ -207,6 +215,7 @@ module top #(
         .down_event(octave_down_press && normal_controls && !test_octave_disable),
         .ext_set(bt_o_set && !test_octave_disable),
         .ext_value(bt_o_value),
+        .src(octave_src),
         .note_ids_in(bt_key_table_modified ? bt_key_table_notes : key_notes)
     );
     // Collect the peak NEW pressure sample during the 2ms onset window,
@@ -311,6 +320,11 @@ module top #(
         .timbre_pos(adc_slider_position[0 +:7]), .timbre_valid(adc_slider_valid[0]),
         .bend_pos(adc_slider_position[7 +:7]), .bend_valid(adc_slider_valid[1]),
         .wet_pos(adc_slider_position[14 +:7]), .wet_valid(adc_slider_valid[2]),
+        .bt_br_set(bt_br_set),.bt_br_val(bt_br_value),
+        .bt_wd_set(bt_wd_set),.bt_wd_val(bt_wd_value),
+        .bt_pb_set(bt_pb_set),.bt_pb_val(bt_pb_value),
+        .br_setting(br_setting),.wd_setting(wd_setting),.pb_setting(pb_setting),
+        .br_src(br_src),.wd_src(wd_src),.pb_src(pb_src),
         .brightness(expression_brightness), .bend_q15(expression_bend_q15),
         .fx_wet_position(expression_wet), .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe)
@@ -431,6 +445,20 @@ module top #(
         .v_set(bt_v_set), .v_val(bt_v_value),
         .o_set(bt_o_set), .o_val(bt_o_value),
         .f_set(bt_f_set), .f_val(bt_f_value),
+        .br_set(bt_br_set),.br_val(bt_br_value),.wd_set(bt_wd_set),.wd_val(bt_wd_value),
+        .pb_set(bt_pb_set),.pb_val(bt_pb_value),.fxb_set(bt_fxb_set),.fxb_val(bt_fxb_value),
+        .bt_vibrato_src(bt_vibrato_src),
+        .cur_timbre(timbre_sel_engine),.cur_timbre_src(test_mode ? 2'd2 : timbre_src),
+        .cur_volume(master_volume),.cur_volume_src(volume_src),
+        .cur_octave(test_octave_disable ? 4'sd0 : $signed(lcd_octave_offset[3:0])),
+        .cur_octave_src(test_octave_disable ? 2'd2 : octave_src),
+        .cur_effect(fx_selected_mode),.cur_effect_src(fx_mode_src),
+        .cur_vibrato(((vibrato_held && normal_controls) || bt_vibrato) && !test_vibrato_disable),
+        .cur_vibrato_src(test_vibrato_disable ? 2'd2 :
+                         (vibrato_held && normal_controls) ? 2'd0 : bt_vibrato_src),
+        .cur_brightness(br_setting),.cur_brightness_src(br_src),
+        .cur_wet(wd_setting),.cur_wet_src(wd_src),.cur_bend(pb_setting),.cur_bend_src(pb_src),
+        .cur_bypass(fx_bypass_state),.cur_bypass_src(fx_bypass_src),
         .bt_vibrato(bt_vibrato), .test_mode(bt_test_mode),
         .system_test_mode(test_mode),
         .test_mode_cmd_set(test_mode_cmd_set), .test_mode_cmd_value(test_mode_cmd_value),
@@ -498,7 +526,7 @@ module top #(
     timbre_control #(.DEFAULT_TIMBRE(3'd0),.ENABLE_GUITAR(1)) u_timbre_control (
         .clk(sys_clk), .rst_n(audio_rst_n),
         .timbre_press(timbre_press && normal_controls), .timbre_sel(timbre_sel),
-        .ext_set(bt_t_set), .ext_value(bt_t_value)
+        .ext_set(bt_t_set), .ext_value(bt_t_value),.src(timbre_src)
     );
 
     // The allocator outputs note IDs; the new poly engine expects phase steps.
@@ -562,7 +590,6 @@ module top #(
         .voice_samples_debug(),
         .voice_valid_debug()
     );
-    wire vibrato_held;
     wire signed [15:0] vibrato_sample;
     wire vibrato_valid;
     wire vibrato_ready;
@@ -720,7 +747,6 @@ module top #(
     );
     wire volume_up;
     wire volume_down;
-    wire [6:0] master_volume;
 
     // 编码器旋转方向识别，内部包含同步和滤波。
     quadrature_input #(
@@ -753,7 +779,7 @@ module top #(
         .volume_down(volume_down),
         .master_volume(master_volume),
         .ext_set(bt_v_set),
-        .ext_value(bt_v_value)
+        .ext_value(bt_v_value),.src(volume_src)
     );
 
     wire signed [15:0] fx_sample_l;
@@ -808,7 +834,10 @@ module top #(
         .fx_wet_position(expression_wet),
         .fx_wet_valid(expression_wet_valid),
         .fx_wet_strobe(expression_wet_strobe),
-        .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass)
+        .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass),
+        .bypass_set(bt_fxb_set),.bypass_val(bt_fxb_value),
+        .selected_mode(fx_selected_mode),.bypass_state(fx_bypass_state),
+        .mode_src(fx_mode_src),.bypass_src(fx_bypass_src)
     );
 
 

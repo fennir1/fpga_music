@@ -8,6 +8,7 @@
  output reg [23:0] rgb);
  localparam DARK=24'h0d1722,LIGHT=24'hf4f5f3,GREEN=24'h267d6a,SELECT=24'he0ebe3;
  wire test_spectrum_view=(s[689:688]==3 && s[691:690]!=0);
+ wire poly_practice_view=(s[689:688]==1 || s[689:688]==2);
  reg [11:0] px,py;reg d1,g1;
  wire [28:0] xmap;
  wire [11:0] xx=x-12'd758,yy=y-12'd378;
@@ -42,8 +43,7 @@
  reg [11:0] note_x[0:15];reg signed [12:0] note_y[0:15];
  reg signed [7:0] note_dia[0:15];reg [7:0] note_duration[0:15];
  reg [15:0] note_on,note_row,note_selected_mask,note_sharp;
- integer j,relative_tick,local_tick;reg [35:0] prepare_event;
- reg [15:0] note_tick_product;
+ integer j;reg [35:0] prepare_event;reg [11:0] prepare_column;
  function signed [7:0] dia;
   input [6:0] p;
   reg [6:0] pc;
@@ -77,16 +77,14 @@
   for(j=0;j<16;j=j+1)begin note_x[j]<=0;note_y[j]<=0;note_dia[j]<=0;note_duration[j]<=0;end
  end else begin
   for(j=0;j<16;j=j+1)begin
-   prepare_event=s[j*36+:36];relative_tick=$signed({1'b0,prepare_event[35:20]})-$signed({1'b0,s[687:672]});
-   local_tick=relative_tick;
-   // Only product bits [15:4] contribute to the 12-bit pixel coordinate.
-   note_tick_product=local_tick[15:0]*16'd35;
-   note_x[j]<=12'd138+(j%8)*12'd102;
+   prepare_event=s[j*36+:36];
+   prepare_column=poly_practice_view?{9'd0,prepare_event[2:0]}:{9'd0,j[2:0]};
+   note_x[j]<=12'd138+prepare_column*12'd102;
    note_dia[j]<=dia(prepare_event[11:5]);
-   note_y[j]<=(j>=8?13'sd350:13'sd214)-dia(prepare_event[11:5])*13'sd6;
+   note_y[j]<=((poly_practice_view?prepare_event[3]:(j>=8))?13'sd350:13'sd214)-dia(prepare_event[11:5])*13'sd6;
    note_duration[j]<=prepare_event[19:12];note_sharp[j]<=sharp(prepare_event[11:5]);
-   note_on[j]<=s[576+j];note_row[j]<=j>=8;
-   note_selected_mask[j]<=s[662]&&s[595:592]==j;
+   note_on[j]<=s[576+j];note_row[j]<=poly_practice_view?prepare_event[3]:(j>=8);
+   note_selected_mask[j]<=poly_practice_view?s[672+j]:(s[662]&&s[595:592]==j[3:0]);
   end
  end
  always @*begin

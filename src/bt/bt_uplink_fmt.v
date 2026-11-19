@@ -48,7 +48,8 @@ module bt_uplink_fmt (
                      M_K    = 4'd6,
                      M_KO   = 4'd7,
                      M_VER  = 4'd8,
-                     M_STATE= 4'd9;
+                     M_STATE= 4'd9,
+                     M_VAL  = 4'd10;
 
     // ---- 前缀字面量：每条消息 8 字节一格，'\0' 之后的不用 ----
     reg [7:0]  lit_rom [0:127];
@@ -98,6 +99,10 @@ module bt_uplink_fmt (
         lit_rom[9*8+0] = "S"; lit_rom[9*8+1] = "T"; lit_rom[9*8+2] = "A";
         lit_rom[9*8+3] = "T"; lit_rom[9*8+4] = "E"; lit_rom[9*8+5] = ",";
         lit_len_rom[9] = 4'd6;
+        // "VAL,"
+        lit_rom[10*8+0] = "V"; lit_rom[10*8+1] = "A";
+        lit_rom[10*8+2] = "L"; lit_rom[10*8+3] = ",";
+        lit_len_rom[10] = 4'd4;
 
         pow_rom[0] = 24'd1;
         pow_rom[1] = 24'd10;
@@ -280,6 +285,18 @@ module bt_uplink_fmt (
                     endcase
                 end
 
+                // ---- "VAL,id,value,src" ----
+                M_VAL: begin
+                    case (field)
+                    5'd0: begin nd_val <= n0_r; field <= 5'd1; st <= S_ND_INIT; end
+                    5'd1: begin pend <= 8'h2C; push_ret <= 2'd0; field <= 5'd2; st <= S_PUSH; end
+                    5'd2: begin nd_val <= n1_r; field <= 5'd3; st <= S_ND_INIT; end
+                    5'd3: begin pend <= 8'h2C; push_ret <= 2'd0; field <= 5'd4; st <= S_PUSH; end
+                    5'd4: begin nd_val <= n2_r; field <= 5'd5; st <= S_ND_INIT; end
+                    default: begin pend <= 8'h0A; push_ret <= 2'd2; st <= S_PUSH; end
+                    endcase
+                end
+
                 // ---- "KO,pitch,ms" ----
                 M_KO: begin
                     case (field)
@@ -394,3 +411,4 @@ module bt_uplink_fmt (
     end
 
 endmodule
+

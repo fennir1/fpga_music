@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Six built-ins plus one committed custom slot (6), sharing ONE polyphonic scheduler.
+// Six built-ins plus one committed custom slot (8), sharing ONE polyphonic scheduler.
 // Existing top-level interface, button behavior and App playback control retained.
 module autoplay_player #(
     parameter integer CLK_HZ=50000000,
@@ -36,7 +36,7 @@ module autoplay_player #(
     output wire [7:0] download_addr,
     input wire [35:0] download_word
 );
-    localparam [3:0] LAST_SONG=4'd5, DOWNLOAD_SONG=4'd6;
+    localparam [3:0] LAST_SONG=4'd5, DOWNLOAD_SONG=4'd8;
     localparam integer HOLD_W=(HOLD_CYCLES>1)?$clog2(HOLD_CYCLES+1):1;
     wire held,press_event,release_event;
     button_event #(.DEBOUNCE_CYCLES(DEBOUNCE_CYCLES),.PRESSED_LEVEL(PRESSED_LEVEL)) u_button(
@@ -82,7 +82,7 @@ module autoplay_player #(
                 playing<=ext_playback_run;restart<=1;
             end
             if(playback_blocked && playing) begin playing<=0;restart<=1;end
-            // SB/SA/reset invalidates slot 6; never leave an empty slot selected.
+            // SB/SA/reset invalidates slot 8; never leave an empty slot selected.
             // An explicit same-cycle start of a valid built-in still wins.
             if(selected_download && !download_ready &&
                !(ext_playback_set===1'b1 && ext_playback_run && !playback_blocked && ext_song_valid)) begin
@@ -100,7 +100,7 @@ module autoplay_player #(
     reg seq_ready,exclusive_active_d;
     wire audible_run=playing && !restart && (!selected_download || download_ready);
     // Preserve hand-priority overlay for the four original monophonic scores.
-    // Polyphonic scores 4/5 and downloaded slot 6 reserve all input slots.
+    // Polyphonic scores 4/5 and downloaded slot 8 reserve all input slots.
     wire exclusive_active=playing && song_sel>=4'd4;
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin seq_ready<=0;exclusive_active_d<=0;end

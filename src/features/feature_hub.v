@@ -31,7 +31,7 @@ module feature_hub #(
     input wire [11:0] physical_on,
     input wire [2:0] physical_pad_on,
     input wire [83:0] effective_key_notes, physical_velocities, physical_notes,
-    input wire load_begin,load_write,load_commit,
+    input wire load_begin,load_write,load_commit,download_available,
     input wire [7:0] load_count,load_addr,
     input wire [15:0] load_fpt,load_start,
     input wire [7:0] load_duration,
@@ -64,6 +64,8 @@ module feature_hub #(
     reg report_request;
     reg [1:0] report_kind;
     reg [3:0] report_error;
+    reg extended_reports;
+    reg dirty,connected_q,pending_error,pending_reply;
     wire game_start,game_mode;
     wire [2:0] fault;
     wire session_stop,session_paused,session_claim,session_reply,session_error,session_changed;
@@ -83,37 +85,40 @@ module feature_hub #(
     reg [2:0] remote_slot,remote_drum_trigger;
     reg [6:0] remote_pitch,remote_velocity;
     reg [20:0] remote_drum_velocities;
-    assign cmd_ready=!tx_busy && !report_request && !game_start;
-    wire [7:0] gi,count,duration;
+    assign cmd_ready=!tx_busy && !report_request && !game_start && !pending_reply;
+    wire [7:0] gi,read_gi,count,duration;
     wire [15:0] fpt,start_tick,next_start,tick,hits,wrong,missed,combo,max_combo;
     wire [7:0] fail_streak,display_index;
     wire [35:0] display_event;
     wire target_active;
-    wire [6:0] pitch,preview;
-    wire preview_valid, event_ready;
+    wire [6:0] pitch,preview,bank_pitch;
+    wire preview_valid,event_ready,display_active;
     wire [11:0] raw_guide;
     wire [3:0] raw_next;
     game_song_bank bank(
-        .clk(clk),.rst_n(rst_n),.locked(session_state==1 || session_state==2 || game_start),.song(game_song),.index(gi),.read_index(game_start ? 8'd0 : gi),
+        .clk(clk),.rst_n(rst_n),.locked(session_state==1 || session_state==2 || game_start),.song(game_song),.index(read_gi),.read_index(read_gi),
         .display_index(display_index),.display_event(display_event),.next_start(next_start),
         .load_begin(load_begin),.load_write(load_write),.load_commit(load_commit),
+        .download_available(download_available),
         .load_count(load_count),.load_addr(load_addr),.load_fpt(load_fpt),
         .load_start(load_start),.load_duration(load_duration),.load_pitch(load_pitch),
         .count(count),.fpt(fpt),.start_tick(start_tick),.duration(duration),
-        .pitch(pitch),.next_pitch(preview),.next_valid(preview_valid),
+        .pitch(bank_pitch),.next_pitch(),.next_valid(),
         .custom_valid(custom_valid),.load_error(load_error),.event_ready(event_ready));
     game_core game(
         .clk(clk),.rst_n(rst_n),.sample_ce(sample_ce),.start(game_start),.stop(game_stop || session_stop),.mode(game_mode),
-        .paused(session_paused),.setting(session_setting),.next_start(next_start),
-        .song_count(count),.song_fpt(fpt),.target_start(start_tick),.target_duration(duration),
-        .target_pitch(pitch),.preview_pitch(preview),.preview_valid(preview_valid),.event_ready(event_ready),
+        .paused(session_paused),.setting(session_setting),
+        .song_count(count),.song_fpt(fpt),.target_start(start_tick),
+        .target_pitch(bank_pitch),.event_ready(event_ready),.read_index(read_gi),
+        .head_pitch(pitch),.head_preview(preview),.head_preview_valid(preview_valid),
+        .display_index(display_index),.display_active(display_active),
         .key_on(physical_on),.onset_notes(physical_notes),.key_notes(effective_key_notes),.index(gi),
         .running(game_running),.finished(game_finished),.tick(tick),.hits(hits),.wrong(wrong),.missed(missed),
         .combo(combo),.max_combo(max_combo),.fail_streak(fail_streak),
         .target_active(target_active),.feedback_mask(feedback_mask),.feedback(feedback),
         .hit_pulse(game_hit),.wrong_pulse(game_wrong),.miss_pulse(game_miss),.fault(fault),
         .target_mask(raw_guide),.preview_key(raw_next),.ticks_to_target(guide_ticks_to_target),.beat_pos(guide_beat));
-    assign guide_mask=target_active ? raw_guide : 12'd0;
+    assign guide_mask=target_active && !session_paused && game_running ? raw_guide : 12'd0;
     assign guide_next_key=game_running ? raw_next : 4'd15;
     wire [175:0] ui_state;
     assign ui_state={58'd0,link_connected,feedback,fault,fail_streak,count,gi,
@@ -123,6 +128,7 @@ module feature_hub #(
     hdmi_practice_score score(.clk(clk),.rst_n(rst_n),.state_ready(score_ready),
         .song(game_song),.index(gi),.count(count),.tick(tick),.fpt(display_fpt),.beat(guide_beat),
         .running(session_state==1),.target_active(target_active),.target_mask(raw_guide),
+        .display_active(display_active),
         .target_pitch(pitch),.key_notes(effective_key_notes),.ui_state(ui_state),
         .display_index(display_index),.display_event(display_event),
         .state_valid(score_valid),.state_data(score_state));
@@ -155,23 +161,37 @@ module feature_hub #(
     end endgenerate
     feature_report reporter(.clk(clk),.rst_n(rst_n && link_connected),.request(report_request),.kind(report_kind),
         .error(report_error),.running(game_running),.finished(game_finished),.index(gi),.count(count),
+        .extended(extended_reports),
         .target(pitch),.preview(preview),.preview_valid(preview_valid),.left_ticks(guide_ticks_to_target),
         .hits(hits),.wrong(wrong),.missed(missed),.fault(fault),
         .session_mode(session_mode),.session_state(session_state),.session_song(session_song),
         .shift_on(shift_on),.setting(session_setting),.combo(combo),.max_combo(max_combo),
         .fail_streak(fail_streak),.page_score(page_score),
         .tx_ready(tx_ready),.tx_valid(tx_valid),.tx_data(tx_data),.busy(tx_busy));
-    reg dirty,connected_q,pending_error;
+    wire send_session_reply=link_connected && !tx_busy && !report_request && pending_reply;
     reg [14:0] report_samples;
     always @(posedge clk or negedge rst_n)begin
-        if(!rst_n)begin dirty<=1;connected_q<=0;report_samples<=0;pending_error<=0;end
+        if(!rst_n)begin
+            dirty<=1;connected_q<=0;report_samples<=0;pending_error<=0;pending_reply<=0;
+            extended_reports<=0;
+        end
         else begin
             connected_q<=link_connected;
             if(report_request)begin
                 dirty<=0;
-                if(report_kind==1)pending_error<=0;
             end
-            if(session_reply && session_error)pending_error<=1;
+            if(send_session_reply)begin pending_reply<=0;pending_error<=0;end
+            // Ordinary M uses OK/ERR from bt_cmd_apply, never a second XOK.
+            if(session_reply && cmd_code!=32'h4D000000)begin
+                pending_reply<=1;pending_error<=session_error;
+            end
+            if(!link_connected)begin pending_reply<=0;pending_error<=0;extended_reports<=0;end
+            if(cmd_valid && parse_ok)begin
+                if(cmd_code==C_XG)extended_reports<=0;
+                else if(cmd_code==32'h554D0000 || cmd_code==32'h55530000 ||
+                        cmd_code==32'h55500000 || cmd_code==32'h55430000 ||
+                        cmd_code==32'h55560000 || cmd_code==32'h55480000)extended_reports<=1;
+            end
             if(session_changed || game_hit || game_wrong || game_miss ||
                (link_connected && !connected_q))dirty<=1;
             if(sample_ce)begin
@@ -192,8 +212,8 @@ module feature_hub #(
             if(link_connected && !tx_busy && !report_request && dirty)begin
                 report_request<=1;report_kind<=2;report_error<=0;
             end
-            if(link_connected && !tx_busy && !report_request && pending_error)begin
-                report_request<=1;report_kind<=1;report_error<=2;
+            if(send_session_reply)begin
+                report_request<=1;report_kind<=pending_error ? 1 : 0;report_error<=2;
             end
             if(cmd_valid && cmd_claim && !session_claim && cmd_ready) begin
                 report_request<=1; report_kind<=0; report_error<=0;

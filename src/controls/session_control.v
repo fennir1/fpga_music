@@ -28,12 +28,15 @@ module session_control (
         cmd_code==UC || cmd_code==UV || cmd_code==UH || cmd_code==XG ||
         cmd_code==XS || cmd_code==M;
     wire locked=(state==1 || state==2);
+    localparam [3:0] LAST_BUILTIN_SONG=4'd5, DOWNLOAD_SONG=4'd8;
     assign paused=(state==2);
     assign test_active=(mode==3 && locked);
     reg [2:0] arm;
     reg op_valid;
     reg [3:0] op;
     reg [15:0] value;
+    wire valid_song_value=(value<={12'd0,LAST_BUILTIN_SONG}) ||
+        (value=={12'd0,DOWNLOAD_SONG} && custom_valid);
     // Normalized operations: mode/song/setting/action/page/shift.
     always @* begin
         op_valid=0;op=0;value=0;
@@ -46,7 +49,9 @@ module session_control (
                 UC:begin op=3;value=a0;end
                 UV:begin op=4;value=a0;end
                 UH:begin op=5;value=a0;end
-                XG:begin op=6;value=a0;end
+                // Reference App uses XG,3 for its custom practice choice.
+                // Translate only that legacy command; US,3 remains built-in 3.
+                XG:begin op=6;value=(a0==16'sd3) ? 16'd8 : a0;end
                 XS:begin op=3;value=3;end
                 M:begin op=7;value=a0;end
                 default:op_valid=0;
@@ -58,9 +63,15 @@ module session_control (
             else if(panel_press[0]) begin op_valid=1;op=0;value={14'd0,mode+2'd1};end
             else if(panel_press[1]) begin op_valid=1;op=4;value={15'd0,!page_score};end
             else if(panel_press[2] && (mode==1 || mode==2)) begin
-                op_valid=1;op=1;value=song==0 ? (custom_valid?6:5) : {12'd0,song}-16'd1;
+                op_valid=1;op=1;
+                if(song==0)value=custom_valid ? {12'd0,DOWNLOAD_SONG} : {12'd0,LAST_BUILTIN_SONG};
+                else if(song==DOWNLOAD_SONG)value={12'd0,LAST_BUILTIN_SONG};
+                else value={12'd0,song}-16'd1;
             end else if(panel_press[3] && (mode==1 || mode==2)) begin
-                op_valid=1;op=1;value=song>=(custom_valid?6:5) ? 0 : {12'd0,song}+16'd1;
+                op_valid=1;op=1;
+                if(song<LAST_BUILTIN_SONG)value={12'd0,song}+16'd1;
+                else if(song==LAST_BUILTIN_SONG && custom_valid)value={12'd0,DOWNLOAD_SONG};
+                else value=0;
             end else if(panel_press[4]) begin
                 op_valid=1;op=3;value=(state==1)?1:(state==2)?2:0;
             end else if(panel_press[6] && (mode==1 || mode==2)) begin
@@ -94,12 +105,12 @@ module session_control (
                     0:if(value>3 || locked)reply_error<=1;
                       else begin mode<=value[1:0];state<=0;stop_pulse<=1;arm<=0;
                           page_score<=(value==1 || value==2);changed<=1;end
-                    1:if(locked || value>6 || (value==6 && !custom_valid) || !(mode==1 || mode==2))reply_error<=1;
+                    1:if(locked || !valid_song_value || !(mode==1 || mode==2))reply_error<=1;
                       else begin song<=value[3:0];state<=0;stop_pulse<=1;changed<=1;end
                     2:if(locked || value>2 || !(mode==1 || mode==2))reply_error<=1;
                       else begin setting<=value[1:0];changed<=1;end
                     3:case(value)
-                        0:if(locked || mode==0 || !can_start || (song==6 && !custom_valid && mode!=3))reply_error<=1;
+                        0:if(locked || mode==0 || !can_start || (song==DOWNLOAD_SONG && !custom_valid && mode!=3))reply_error<=1;
                           else launch;
                         1:if(state!=1 || arm!=0)reply_error<=1;
                           else begin state<=2;changed<=1;end
@@ -112,8 +123,8 @@ module session_control (
                       else begin page_score<=(value!=0 && (mode==1 || mode==2));changed<=1;end
                     5:if(value>1)reply_error<=1;
                       else begin shift_on<=value[0];changed<=1;end
-                    // Compatibility: XG,song,0 guide / XG,song,1 game; custom ID is now 6.
-                    6:if(locked || value>6 || a1<0 || a1>1 || !can_start || (value==6 && !custom_valid))reply_error<=1;
+                    // XG legacy custom choice 3 aliases internal RAM song 8.
+                    6:if(locked || !valid_song_value || a1<0 || a1>1 || !can_start)reply_error<=1;
                       else begin mode<=a1[0]?2:1;song<=value[3:0];state<=1;
                           arm<=3;stop_pulse<=1;page_score<=1;changed<=1;end
                     7:if(value>1 || (value==1 && (locked || !can_start)))reply_error<=1;
