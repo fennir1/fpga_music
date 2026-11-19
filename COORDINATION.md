@@ -2,6 +2,14 @@
 
 更新时间：2026-11-19
 
+## ChatGPT 横屏键盘修复（已完成，待合并与真机验证）
+
+- 分支：`fix/piano-fullscreen-20261119`，基于 `631e6a6`。
+- 用户实机发现横屏后键盘仍是居中的竖向窄窗，黑键超出可见高度。
+- 范围：`features/RemotePianoPage.kt` 改为 Activity 根层全屏覆盖；`MainActivity.kt` 接入宿主；新增旋转/尺寸回归测试及其测试依赖。
+- 不修改 ViewModel、蓝牙协议、RTL、Gowin 工程或布线参数；不影响正在进行的 FPGA 构建。
+- 78 项 JVM 测试与安装 APK 构建通过；旋转/尺寸真机回归测试 APK 已编译，当前无 Android 设备，尚未运行。详见 `docs/piano-fullscreen-fix-20261119.md`。
+
 ## ChatGPT 曲谱 / 录音与参数界面工作（已完成，待合并）
 
 - 分支：`ui/music-workflow-20261119`，基于 `fix/download-slot` 的 `2baab19`。

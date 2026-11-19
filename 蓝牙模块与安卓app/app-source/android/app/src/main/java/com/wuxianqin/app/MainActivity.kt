@@ -31,12 +31,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wuxianqin.app.ui.InstrumentTheme
 import com.wuxianqin.app.ui.RemoteConsole
 import com.wuxianqin.app.ui.KeymapPage
+import com.wuxianqin.app.features.PianoPerformanceHost
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            InstrumentTheme { InstrumentApp() }
+            InstrumentTheme { PianoPerformanceHost { InstrumentApp() } }
         }
     }
 }

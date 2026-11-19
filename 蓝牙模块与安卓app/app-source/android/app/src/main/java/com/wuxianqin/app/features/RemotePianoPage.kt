@@ -7,8 +7,9 @@ import android.content.pm.ActivityInfo
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,36 +25,59 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.wuxianqin.app.ui.InstrumentColors
 
-/** Preparation is embedded in 演奏; the playing surface is a separate full-screen dialog. */
+private data class PianoSession(val controller: FeatureController, val layout: PianoLayout)
+private val LocalPianoLauncher = staticCompositionLocalOf<(FeatureController, PianoLayout) -> Unit> {
+    { _, _ -> error("RemotePianoPage must be inside PianoPerformanceHost") }
+}
+
+/** Root-level surface uses the Activity's live constraints after rotation, with no second window. */
+@Composable
+internal fun PianoPerformanceHost(content: @Composable () -> Unit) {
+    var session by remember { mutableStateOf<PianoSession?>(null) }
+    CompositionLocalProvider(LocalPianoLauncher provides { controller, layout -> session = PianoSession(controller, layout) }) {
+        Box(Modifier.fillMaxSize()) {
+            // Keep preparation/navigation state alive, while removing it from accessibility during play.
+            Box(Modifier.fillMaxSize().then(if (session != null) Modifier.clearAndSetSemantics { } else Modifier)) {
+                content()
+            }
+            session?.let { current ->
+                FullScreenPiano(current.controller, current.layout) {
+                    session = null
+                    current.controller.leavePerformance()
+                }
+            }
+        }
+    }
+}
+
+/** Preparation is embedded in 演奏; the playing surface is hosted above the entire app. */
 @Composable
 fun RemotePianoPage(controller: FeatureController) {
     val state by controller.state.collectAsState()
     var base by rememberSaveable { mutableIntStateOf(48) }
     var octaves by rememberSaveable { mutableIntStateOf(2) }
     var enterRequested by remember { mutableStateOf(false) }
-    var showing by remember { mutableStateOf(false) }
+    val openPiano = LocalPianoLauncher.current
     val layout = remember(base, octaves) { PianoLayout(base, octaves) }
 
     LaunchedEffect(enterRequested, state.mode, state.busy, state.connected) {
-        if (!state.connected) { showing = false; enterRequested = false }
+        if (!state.connected) enterRequested = false
         else if (enterRequested && !state.busy) {
             enterRequested = false
-            showing = state.mode == 1
+            if (state.mode == 1) openPiano(controller, layout)
         }
-        if (showing && state.mode != 1 && !state.busy) showing = false
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -92,67 +116,73 @@ fun RemotePianoPage(controller: FeatureController) {
         Text("横屏全屏键盘 · 多指演奏 · 起音力度固定 96", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (showing) {
-        FullScreenPiano(controller, layout) {
-            showing = false
-            controller.leavePerformance()
-        }
-    }
 }
 
 @Composable
-private fun FullScreenPiano(controller: FeatureController, layout: PianoLayout, exit: () -> Unit) {
+private fun FullScreenPiano(controller: FeatureController, initialLayout: PianoLayout, exit: () -> Unit) {
     val state by controller.state.collectAsState()
-    Dialog(onDismissRequest = exit, properties = DialogProperties(
-        usePlatformDefaultWidth = false, decorFitsSystemWindows = false
-    )) {
-        val activity = LocalContext.current.findActivity()
-        val view = LocalView.current
-        val window = (view.parent as? DialogWindowProvider)?.window
-        DisposableEffect(activity, window) {
-            val previousOrientation = activity?.requestedOrientation
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-            bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            bars?.hide(WindowInsetsCompat.Type.systemBars())
-            onDispose {
-                controller.releaseAllNotes()
-                bars?.show(WindowInsetsCompat.Type.systemBars())
-                if (previousOrientation != null) activity.requestedOrientation = previousOrientation
-            }
+    var octaves by remember(initialLayout) { mutableIntStateOf(initialLayout.octaves) }
+    val layout = remember(initialLayout.baseNote, octaves) { PianoLayout(initialLayout.baseNote, octaves) }
+    LaunchedEffect(state.connected, state.mode, state.busy) {
+        if (!state.connected || (state.mode != 1 && !state.busy)) exit()
+    }
+    val activity = LocalContext.current.findActivity()
+    val view = LocalView.current
+    val window = activity?.window
+    DisposableEffect(activity, window) {
+        val previousOrientation = activity?.requestedOrientation
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            controller.releaseAllNotes()
+            bars?.show(WindowInsetsCompat.Type.systemBars())
+            window?.let { WindowCompat.setDecorFitsSystemWindows(it, true) }
+            if (previousOrientation != null) activity.requestedOrientation = previousOrientation
         }
-        var menu by remember { mutableStateOf(false) }
-        var reset by remember { mutableIntStateOf(0) }
-        BackHandler { if (menu) menu = false else exit() }
-        Surface(Modifier.fillMaxSize(), color = InstrumentColors.Background) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(layout.rangeLabel, style = MaterialTheme.typography.labelLarge)
-                    Spacer(Modifier.weight(1f))
-                    if (!state.connected || state.busy || state.mode != 1) {
-                        Text("演奏已暂停", style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = {
-                        controller.releaseAllNotes(); reset++; menu = !menu
-                    }) { Text(if (menu) "收起菜单" else "菜单") }
+    }
+    var menu by remember { mutableStateOf(false) }
+    var reset by remember { mutableIntStateOf(0) }
+    BackHandler { if (menu) menu = false else exit() }
+    Surface(Modifier.fillMaxSize().testTag("piano-fullscreen").clickable(
+        interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {}
+    ), color = InstrumentColors.Background) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(layout.rangeLabel, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.weight(1f))
+                if (!state.connected || state.busy || state.mode != 1) {
+                    Text("演奏已暂停", style = MaterialTheme.typography.bodySmall)
                 }
-                if (menu) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = { controller.releaseAllNotes(); reset++; menu = false }) {
-                            Text("全部止音")
-                        }
-                        Button(onClick = exit) { Text("退出演奏") }
-                        Text("返回准备页可调整音域", Modifier.weight(1f).align(Alignment.CenterVertically),
-                            style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                PianoKeyboard(layout,
-                    enabled = state.connected && !state.busy && state.mode == 1 && !menu,
-                    onPress = controller::pressFree, onRelease = controller::release,
-                    reset = reset, modifier = Modifier.fillMaxWidth().weight(1f))
+                TextButton(onClick = {
+                    controller.releaseAllNotes(); reset++; menu = !menu
+                }) { Text(if (menu) "收起菜单" else "菜单") }
             }
+            if (menu) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(1 to "大键 · 一个八度", 2 to "宽音域 · 两个八度").forEach { (count, label) ->
+                        FilterChip(selected = octaves == count, onClick = {
+                            controller.releaseAllNotes(); reset++; octaves = count
+                        }, label = { Text(label) }, modifier = Modifier.weight(1f))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { controller.releaseAllNotes(); reset++; menu = false }) {
+                        Text("全部止音")
+                    }
+                    Button(onClick = exit) { Text("退出演奏") }
+                    Text("返回准备页可调整音域", Modifier.weight(1f).align(Alignment.CenterVertically),
+                        style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            PianoKeyboard(layout,
+                enabled = state.connected && !state.busy && state.mode == 1 && !menu,
+                onPress = controller::pressFree, onRelease = controller::release,
+                reset = reset, modifier = Modifier.fillMaxWidth().weight(1f).testTag("piano-keys"))
         }
     }
 }
