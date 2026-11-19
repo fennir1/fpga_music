@@ -173,10 +173,11 @@ module top #(
     wire [2:0] timbre_sel_engine;
     wire test_fx_bypass, test_vibrato_disable, test_freeze;
     wire test_octave_disable, test_autoplay_disable;
-    // 跟弹模式：F19 长按翻转一次，由 bt_game_running 决定这一下是开始还是停止。
-    wire game_toggle;
-    wire game_local_start = game_toggle & ~bt_game_running;
-    wire game_local_stop  = game_toggle &  bt_game_running;
+    // 本地跟弹入口（F19 长按）在本次构建中关闭：队友已集成的 v1 没有它。
+    // BT 跟弹游戏（XG）保留，game_local_* 恒 0。
+    wire game_toggle = 1'b0;
+    wire game_local_start = 1'b0;
+    wire game_local_stop  = 1'b0;
     // 游戏只认 60..71 这几个绝对音高，八度一旦非 0 目标键就匹配不上，
     // game_core 会立刻报 fault 2 退出。所以游戏期间把八度强制归 0；
     // 再加上按下那一拍，覆盖 bt_game_running 还没拉高时的第一个判定周期。
@@ -584,27 +585,8 @@ module top #(
         .autoplay_disable(test_autoplay_disable)
     );
 
-    // 跟弹模式入口：F19（黑色2键，原本只负责切 HDMI 的演出/跟弹两页）长按 1.5 s。
-    // 选它是因为它不参与演奏，长按不会改音色、八度、力度或效果器。
-    // 测试模式用的是 T18+U21 双键长按，两者互不干扰。
-    wire hdmi_held;
-    button_event #(
-        .DEBOUNCE_CYCLES(250000),
-        .PRESSED_LEVEL(1'b1)
-    ) u_hdmi_button (
-        .clk(sys_clk), .rst_n(rst_n),
-        .button_in(button_hdmi_s),
-        .held(hdmi_held), .press_event(), .release_event()
-    );
-
-    game_key_entry #(
-        .HOLD_CYCLES(CLK_HZ * 3 / 2) // 1.5 s
-    ) u_game_key (
-        .clk(sys_clk), .rst_n(rst_n),
-        .key_held(hdmi_held),
-        .entry_enable(!test_mode),
-        .toggle_pulse(game_toggle)
-    );
+    // F19 的本地跟弹入口已从本次构建移除（game_key_entry.v 仍保留在源码里）。
+    // 原始按键仍直接送给 hdmi_view，用于演出/跟弹两页的翻页。
 
     audio_vibrato #(
         .SAMPLE_RATE(48000),
@@ -829,7 +811,7 @@ module top #(
         .ext_set(bt_f_set), .ext_value(bt_f_value), .force_bypass(test_fx_bypass)
     );
     wire hdmi_score_valid, hdmi_score_ready;
-    wire [687:0] hdmi_autoplay_state, hdmi_game_state;
+    wire [687:0] hdmi_autoplay_state;
 
     hdmi_twinkle_score u_hdmi_score (
         .clk(sys_clk),
@@ -845,20 +827,9 @@ module top #(
         .state_data(hdmi_autoplay_state)
     );
 
-    // 跟弹游戏运行时屏幕上换成游戏的曲谱，光标跟着命中走；退出游戏自动回自动演奏那一页。
-    hdmi_game_score u_hdmi_game (
-        .clk(sys_clk), .rst_n(rst_n),
-        .game_running(bt_game_running),
-        .index(bt_game_index), .count(bt_game_count), .song(bt_game_song),
-        .target_pitch(bt_game_pitch),
-        .target_start(bt_game_target_start),
-        .target_duration(bt_game_target_duration),
-        .beat(bt_game_beat), .target_keys(bt_game_guide_keys),
-        .state_valid(), .state_data(hdmi_game_state)
-    );
-
-    wire [687:0] hdmi_score_state =
-        bt_game_running ? hdmi_game_state : hdmi_autoplay_state;
+    // HDMI 跟弹页已从本次构建移除（hdmi_game_score.v 仍保留在源码里）。
+    // BT 跟弹游戏照常运行，HDMI 只保留普通演奏/小星星谱面。
+    wire [687:0] hdmi_score_state = hdmi_autoplay_state;
 
     // 下载曲播放时强制回普通演奏页：小星星谱面只对应内置曲 1。
     wire hdmi_force_performance = led_guide_mode && (autoplay_song == 4'd8);
@@ -881,7 +852,7 @@ module top #(
         .guide_state_valid(hdmi_score_valid),
         .guide_state(hdmi_score_state),
         .guide_state_ready(hdmi_score_ready),
-        .force_guide(bt_game_running),
+        .force_guide(1'b0),
         .force_performance(hdmi_force_performance),
         .guide_mode()
     );

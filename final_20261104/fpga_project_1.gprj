@@ -69,7 +69,6 @@
         <File path="src/features/feature_report.v" type="file.verilog" enable="1"/>
         <File path="src/features/feature_tx_mux.v" type="file.verilog" enable="1"/>
         <File path="src/features/game_core.v" type="file.verilog" enable="1"/>
-        <File path="src/features/game_key_entry.v" type="file.verilog" enable="1"/>
         <File path="src/features/game_song_bank.v" type="file.verilog" enable="1"/>
         <File path="src/features/game_song_rom.v" type="file.verilog" enable="1"/>
         <File path="src/features/performance_router.v" type="file.verilog" enable="1"/>
@@ -93,7 +92,6 @@
         <File path="src/hdmi/fft_work_ram.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_button_event.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_guide_pack.v" type="file.verilog" enable="1"/>
-        <File path="src/hdmi/hdmi_game_score.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_pll.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_state_link.v" type="file.verilog" enable="1"/>
         <File path="src/hdmi/hdmi_twinkle_score.v" type="file.verilog" enable="1"/>
