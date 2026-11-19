@@ -93,13 +93,23 @@ class FeatureController(private val transport: FeatureTransport, private val sco
     }
     fun stopGame() { polling=false; submit(FeatureProtocol.stopGame()) { submit(FeatureProtocol.snapshot()) } }
     fun press(slot: Int, pitch: Int, velocity: Int = 96) {
-        if(mutable.value.mode!=1 || mutable.value.busy || held.containsKey(slot)) return
+        if(!mutable.value.connected || mutable.value.mode!=1 || mutable.value.busy ||
+            slot !in 0..7 || pitch !in 0..127 || velocity !in 1..127 || held.containsKey(slot)) return
         held[slot]=pitch; submit(FeatureProtocol.note(slot,pitch,velocity))
+    }
+    /** Allocate a handle per touch, independent of pitch and displayed octave. Never steal held notes. */
+    fun pressFree(pitch: Int): Int? {
+        if(!mutable.value.connected || mutable.value.mode!=1 || mutable.value.busy || pitch !in 0..127) return null
+        val slot=(0..7).firstOrNull { it !in held } ?: return null
+        press(slot,pitch) // First version keeps the established fixed velocity of 96.
+        return slot.takeIf { held[it]==pitch }
     }
     fun release(slot: Int) {
         val pitch=held.remove(slot) ?: return
         submit(FeatureProtocol.note(slot,pitch,0))
     }
+    /** Release every remote handle while staying in keyboard mode (XA would exit the mode). */
+    fun releaseAllNotes() { held.keys.toList().forEach(::release) }
     fun drum(id: Int, velocity: Int = 96) {
         if(mutable.value.mode==2 && !mutable.value.busy) submit(FeatureProtocol.drum(id,velocity))
     }
@@ -125,3 +135,4 @@ class FeatureController(private val transport: FeatureTransport, private val sco
         ticker.cancel();worker.cancel()
     }
 }
+
