@@ -2,6 +2,16 @@
 
 更新时间：2026-11-19
 
+## ChatGPT 曲谱 / 录音与参数界面工作（已完成，待合并）
+
+- 分支：`ui/music-workflow-20261119`，基于 `fix/download-slot` 的 `2baab19`。
+- 编辑范围：`MusicPages.kt`（保留 TransferPanel 入口，统一状态呈现）、`EditorPage.kt`（折叠编辑器）、`MainActivity.kt`（页面状态保存），新增 `ui/MusicWorkflow.kt` 与对应测试。
+- 曲谱页拆为“示例曲谱 / 我的曲谱 / 琴上播放”，录音页拆为“录制 / 录音库”，保留现有下载、回传、导入导出和播放接口。
+- 已同步 Claude 的 `236256f` 参数协议实现作为集成基线，原样保留其 ViewModel、协议、诊断页和测试。
+- 增补 UI 范围：`ui/RemoteConsole.kt`、参数呈现辅助模型及测试；接入 BR/WD/PB/FXB、最后回读值、来源与测试锁定。`MainActivity.kt` 按遥控页可见性及前后台控制轮询，`ui/KeymapPage.kt` 的八度摘要接入同一回读值。
+- 不自行修改 Claude 负责的 `AppViewModel.kt`、`Protocol.kt`、`ProtocolSession.kt`、`Music.kt`、`UserLibrary.kt`、RTL 或参数协议文档。此分支只交付 App，沿用已提交的协议接口。
+- 验证：78 项 JVM 测试通过，`assembleDebug` 与 APK 签名校验通过；尚未真机 / FPGA 联调。详见 `docs/music-workflow-ui-progress.md`。
+
 ## ChatGPT 当前界面工作（2026-11-19）
 
 - 分支：`ui/keymap-status-20261119`，基于 `fix/download-slot` 的 `61d1504`。

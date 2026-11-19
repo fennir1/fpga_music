@@ -129,9 +129,11 @@ internal fun KeymapPage(state: AppState, vm: AppViewModel) {
         if (state.recording) Text("录音中暂不更改键位，请先停止并保存录音。", style = MaterialTheme.typography.bodySmall)
     }
     Panel("实体琴八度") {
-        Text(state.confirmed["O"]?.let { "手机已确认：${signed(it)} 八度" } ?: "手机尚未设置八度",
+        val octave = state.reading(2, "O", -2)
+        Text(octave.value?.let { "${if (octave.fromDevice) "琴上最后回读" else "手机已确认"}：${signed(it)} 八度" } ?: "尚未读取八度",
             style = MaterialTheme.typography.bodyMedium)
-        Text("实体琴八度会另行叠加到键位表音高上；上方预览仅表示键位表。八度请在遥控页调整，琴上改动暂不自动同步。",
+        Text(octave.caption, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("实体琴八度会另行叠加到键位表音高上；上方预览仅表示键位表。八度请在遥控页调整与刷新。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -3,21 +3,25 @@ package com.wuxianqin.app
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun EditorPanel(state:AppState,vm:AppViewModel) {
+internal fun EditorPanel(state:AppState,vm:AppViewModel,onDownload:(Song)->Unit) {
     val draft=state.draft
-    var name by remember(draft) { mutableStateOf(draft.name) }
-    var bpm by remember(draft) { mutableStateOf(draft.bpm.toString()) }
+    var name by rememberSaveable(draft.name) { mutableStateOf(draft.name) }
+    var bpm by rememberSaveable(draft.bpm,draft.fptOverride) { mutableStateOf(draft.bpm.toString()) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var formatHelp by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableIntStateOf(-1) }
     var page by rememberSaveable { mutableIntStateOf(0) }
     var start by rememberSaveable { mutableStateOf("48") }
@@ -50,15 +54,35 @@ internal fun EditorPanel(state:AppState,vm:AppViewModel) {
             confirmButton={TextButton(onClick={vm.setDraft(candidate);selected=-1;page=0;replace=null}) { Text("替换草稿") }},
             dismissButton={TextButton(onClick={replace=null}) { Text("取消") }})
     }
-    Panel("我的曲谱 · 导入与编辑") {
-        Text("纯音符事件编辑。1 tick = 1/48 拍；修改立即保存有效草稿，不会自动发送。")
-        OutlinedButton(onClick={importLauncher.launch(arrayOf("text/*","application/octet-stream"))}) { Text("导入 SB/E/SE 文本") }
+    Panel("手机曲谱草稿") {
+        Text(draft.name,style=MaterialTheme.typography.titleLarge)
+        SongSummary(draft)
+        Text("保存在这台手机；导入和编辑后，需另行下载到琴。",style=MaterialTheme.typography.bodySmall,
+            color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick={importLauncher.launch(arrayOf("text/*","application/octet-stream"))},modifier=Modifier.weight(1f)) { Text("导入曲谱文本") }
+            OutlinedButton(onClick={output=draft.text();export.launch("wuxianqin-score.txt")},modifier=Modifier.weight(1f)) { Text("导出草稿") }
+        }
+        Button(enabled=state.link==Link.READY && !state.busy && !state.recording,
+            onClick={onDownload(draft)},modifier=Modifier.fillMaxWidth()) { Text("下载已保存草稿到琴") }
+        TransferAvailability(state)
+        TextButton(onClick={formatHelp=!formatHelp}) { Text(if(formatHelp) "收起导入说明" else "支持什么格式？") }
+        if(formatHelp) {
+            Text("支持本 App 导出的音符曲谱文本：一行 SB、若干行 E、最后一行 SE。暂不支持 MIDI 文件、音频、PDF 或谱面图片。",style=MaterialTheme.typography.bodySmall)
+            Text("可先导出示例草稿查看格式，再修改或重新导入。导入只替换手机草稿，不会自动发送。",style=MaterialTheme.typography.bodySmall)
+        }
+        OutlinedButton(onClick={editing=!editing},modifier=Modifier.fillMaxWidth()) { Text(if(editing) "收起曲谱编辑器" else "编辑名称、速度与音符") }
+        if(!editing) return@Panel
+        HorizontalDivider()
+        Text("音符事件编辑器",style=MaterialTheme.typography.titleMedium)
+        Text("1 tick = 1/48 拍。编辑音符会保存有效草稿；名称与速度需点击保存。",style=MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={replace=Song("空白起步",100,listOf(NoteEvent(48,48,60)))}) { Text("新建旋律") }
             OutlinedButton(onClick={replace=MusicLibrary.songs[0]}) { Text("载入小星星") }
         }
         OutlinedTextField(value=name,onValueChange={name=it},label={Text("名称（1–60 字符）")},singleLine=true,modifier=Modifier.fillMaxWidth())
-        OutlinedTextField(value=bpm,onValueChange={bpm=it},label={Text("速度 BPM（30–240）")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(value=bpm,onValueChange={bpm=it},label={Text("速度 BPM（30–240）")},singleLine=true,
+            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
         Text("实际 fpt=${draft.fpt}" + if(draft.fptOverride!=null) "（保留导入值；应用速度后重新计算）" else "")
         Button(onClick={
             val speed=bpm.toIntOrNull()
@@ -85,7 +109,8 @@ internal fun EditorPanel(state:AppState,vm:AppViewModel) {
             TextButton(enabled=displayPage<maxPage,onClick={page=displayPage+1}) { Text("下一页") }
         }
         listOf("起始 tick ≥1" to start,"时长 tick 1–255" to duration,"MIDI 音高 0–127" to pitch,"力度 1–31" to velocity).forEachIndexed { i,(label,value) ->
-            OutlinedTextField(value=value,onValueChange={when(i){0->start=it;1->duration=it;2->pitch=it;else->velocity=it}},label={Text(label)},singleLine=true,modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(value=value,onValueChange={when(i){0->start=it;1->duration=it;2->pitch=it;else->velocity=it}},label={Text(label)},singleLine=true,
+                keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
         }
         fun commit(edit:Boolean) {
             runCatching {
@@ -103,7 +128,6 @@ internal fun EditorPanel(state:AppState,vm:AppViewModel) {
             vm.setDraft(draft.copy(events=draft.events.filterIndexed { i,_->i!=selected }));selected=-1
         }) { Text("删除所选音符") }
         Text("休止通过起始 tick 留空表示；最多 255 事件、四复音，同音名重叠会拒绝。最后一条保留，可修改或新建。",style=MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick={output=draft.text();export.launch("wuxianqin-score.txt")}) { Text("导出当前已保存草稿") }
-        Button(enabled=state.link==Link.READY && !state.busy && !state.recording,onClick={vm.download(draft)}) { Text("下载当前已保存草稿到琴") }
+        Text("下载与导出始终使用上方显示的已保存草稿。",style=MaterialTheme.typography.bodySmall)
     }
 }

@@ -55,6 +55,14 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
         if (granted) vm.refreshDevices() else vm.notice("未获得附近设备权限，可再次授权或到应用设置开启")
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, page, state.link) {
+        fun updatePolling() = vm.setParamPolling(page == 1 && state.link == Link.READY &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        val observer = LifecycleEventObserver { _, _ -> updatePolling() }
+        lifecycle.addObserver(observer)
+        updatePolling()
+        onDispose { lifecycle.removeObserver(observer); vm.setParamPolling(false) }
+    }
     DisposableEffect(lifecycle,state.demo) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) vm.leavePerformance()
@@ -81,7 +89,7 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
             }
         }
     ) { padding ->
-        val pageScroll = rememberScrollState()
+        val pageScroll = key(page) { rememberScrollState() }
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             .padding(padding).then(if (page == 1) Modifier else Modifier.verticalScroll(pageScroll)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -147,9 +155,9 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
                 1 -> {
                     RemoteConsole(state, vm, goToScores = { page = 2 }, modifier = Modifier.weight(1f))
                 }
-                2 -> SongPage(state,vm)
+                2 -> pageState.SaveableStateProvider("scores") { SongPage(state,vm) }
                 3 -> pageState.SaveableStateProvider("keymap") { KeymapPage(state,vm) }
-                4 -> RecordingPage(state,vm)
+                4 -> pageState.SaveableStateProvider("recordings") { RecordingPage(state,vm) }
                 5 -> {
                     val features=state.features
                     if(features!=null && state.link==Link.READY) com.wuxianqin.app.features.FeaturePages(features)
