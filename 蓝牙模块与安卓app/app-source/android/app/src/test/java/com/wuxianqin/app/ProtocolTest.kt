@@ -13,7 +13,7 @@ class ProtocolTest {
             assertEquals("$name,$it\n", Command.of(name, it).encode())
         } }
         listOf("T" to 6, "V" to 128, "O" to -3, "F" to 4, "B" to 2,
-            "M" to -1, "L" to 2, "S" to 6, "V" to 65536).forEach { (name, value) ->
+            "M" to -1, "L" to 2, "S" to 6, "S" to 7, "V" to 65536).forEach { (name, value) ->
             assertThrows(IllegalArgumentException::class.java) { Command.of(name, value) }
         }
         assertThrows(IllegalArgumentException::class.java) { Command.of("G") }
@@ -56,3 +56,4 @@ class ProtocolTest {
         assertTrue(Command.of("VER").accepts(Message.Version("v2")))
     }
 }
+
