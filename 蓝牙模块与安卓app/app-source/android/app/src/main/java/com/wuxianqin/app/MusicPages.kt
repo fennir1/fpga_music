@@ -68,44 +68,6 @@ internal fun SongPage(state: AppState, vm: AppViewModel) {
 }
 
 @Composable
-internal fun KeyPage(state: AppState, vm: AppViewModel) {
-    var fields by remember(state.keys) { mutableStateOf((state.keys ?: (60..71).toList()).map(Int::toString)) }
-    val enabled=state.link==Link.READY && !state.busy && !state.recording
-    Panel("12 键自定义") {
-        Text(if(state.keys==null) "尚未读取设备键位；下方为编辑草稿" else "已从设备读取，可编辑后整组应用")
-        OutlinedButton(enabled=enabled,onClick=vm::readKeys) { Text("读取当前键位") }
-        MusicLibrary.scales.forEach { (name,values) ->
-            FilterChip(selected=false,onClick={fields=values.map(Int::toString)},label={Text(name)})
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf(-1,1).forEach { delta ->
-                OutlinedButton(onClick={
-                    val values=fields.map { it.toIntOrNull()?.plus(delta) }
-                    if(values.all { it!=null && it in 0..127 }) fields=values.map { it.toString() }
-                    else vm.notice("移调后有音高越界，请检查 0–127 范围")
-                }) { Text(if(delta>0) "整体 +1 半音" else "整体 −1 半音") }
-            }
-        }
-        fields.chunked(2).forEachIndexed { row,values ->
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                values.forEachIndexed { col,value ->
-                    val idx=row*2+col
-                    OutlinedTextField(value=value,onValueChange={v->fields=fields.toMutableList().also { it[idx]=v }},
-                        label={Text("键 ${idx+1} · MIDI")},singleLine=true,modifier=Modifier.weight(1f),
-                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
-                }
-            }
-        }
-        Text("应用前会关闭 LED 指引：当前固件的自定义键位与灯位可能不一致。八度偏移还会叠加到键位音高上。",style=MaterialTheme.typography.bodySmall)
-        Button(enabled=enabled,onClick={
-            val values=fields.map { it.toIntOrNull() }
-            if(values.any { it==null || it !in 0..127 }) vm.notice("请填写 12 个 0–127 的整数")
-            else vm.applyKeys(values.filterNotNull())
-        }) { Text("应用全部键位并回读") }
-    }
-}
-
-@Composable
 internal fun RecordingPage(state: AppState, vm: AppViewModel) {
     var bpm by rememberSaveable { mutableStateOf("100") }
     var exportText by rememberSaveable { mutableStateOf("") }

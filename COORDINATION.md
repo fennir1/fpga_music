@@ -2,6 +2,14 @@
 
 更新时间：2026-11-19
 
+## ChatGPT 当前界面工作（2026-11-19）
+
+- 分支：`ui/keymap-status-20261119`，基于 `fix/download-slot` 的 `61d1504`。
+- 范围：新增键位草稿模型、键位页和测试；`MainActivity.kt` 仅接入键位页与保存草稿。
+- 共享文件 `MusicPages.kt` 仅移出旧 `KeyPage`；保留 Claude 的 `TransferPanel` 及曲谱、录音页调用。
+- 不修改 RTL、工程约束、`AppViewModel.kt` 或协议层；使用现有 `KEY?` / `applyKeys`，无需重新 PnR。
+- 使用独立源码和构建目录；请在合并本分支前避免同时编辑上述键位页面文件。
+
 ## 当前状态
 
 - 当前分支：`fix/download-slot`（基于 `feat/poly-autoplay` 的 `d4659ea`）

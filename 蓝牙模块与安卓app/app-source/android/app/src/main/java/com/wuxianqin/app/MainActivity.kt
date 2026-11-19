@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -29,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wuxianqin.app.ui.InstrumentTheme
 import com.wuxianqin.app.ui.RemoteConsole
+import com.wuxianqin.app.ui.KeymapPage
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
 fun InstrumentApp(vm: AppViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableIntStateOf(0) }
+    val pageState = rememberSaveableStateHolder()
     val context = LocalContext.current
     fun hasPermission() = Build.VERSION.SDK_INT < 31 ||
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -145,7 +148,7 @@ fun InstrumentApp(vm: AppViewModel = viewModel()) {
                     RemoteConsole(state, vm, goToScores = { page = 2 }, modifier = Modifier.weight(1f))
                 }
                 2 -> SongPage(state,vm)
-                3 -> KeyPage(state,vm)
+                3 -> pageState.SaveableStateProvider("keymap") { KeymapPage(state,vm) }
                 4 -> RecordingPage(state,vm)
                 5 -> {
                     val features=state.features
