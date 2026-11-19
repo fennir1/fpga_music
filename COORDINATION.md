@@ -2,6 +2,14 @@
 
 更新时间：2026-11-19
 
+## 当前状态
+
+- 当前分支：`fix/download-slot`（基于 `feat/poly-autoplay` 的 `d4659ea`）
+- 已合并：`origin/ui/app-redesign-20261119`（`5c32524` + `894d804`），合并提交 `439700b`
+- 验证：47 项 JVM 单元测试全过；`assembleDebug` 通过；APK 已生成
+- FPGA：综合通过；布线未跑
+- `final_20261104/docs/claude_changes.patch` 已被 git 历史取代，仅作历史参考
+
 ## 目的
 
 两边同时改代码时，避免互相覆盖。原则：**先看状态，再动手；一个文件同一时间只由一方修改。**
@@ -13,7 +21,7 @@
 | FPGA RTL：下载槽链路 | Claude | `final_20261104/src/bt/*`、`src/autoplay/autoplay_player.v`、`src/hdmi/hdmi_view.v`、`src/top.v`、`fpga_project_1.gprj` |
 | FPGA 仿真与构建 | Claude | `final_20261104/sim/*`、`synth/*` |
 | App 协议与传输层 | Claude | `AppViewModel.kt`、`Music.kt`、`ProtocolSession.kt`、`UserLibrary.kt` |
-| App 界面与交互 | ChatGPT（待确认） | `MainActivity.kt`、`MusicPages.kt`、`EditorPage.kt`、`ScenePage.kt`、`features/*.kt` |
+| App 界面与交互 | ChatGPT（已合并到 `fix/download-slot`） | `MainActivity.kt`、`ui/*`、`features/RemotePianoPage.kt`、`features/PianoLayout.kt`、`features/FeaturePages.kt` |
 
 `MusicPages.kt` 目前两边都可能动：Claude 已加 `TransferPanel`（下载/播放状态）。如果 ChatGPT 要重排界面，请先读这个文件，保留 `TransferPanel(state)` 的调用。
 
