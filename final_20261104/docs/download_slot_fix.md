@@ -64,7 +64,7 @@ App：
 | RTL 模块仿真 `tb_dl_chain` | **通过**：四个单音、同拍和弦、替换旧曲、无效槽 `S,8` 拒绝、曲终清音 |
 | `bt_app_link` 端口 elaboration（iverilog） | **通过** |
 | Gowin 综合（最终 RTL） | **通过**：Logic 113,242 / 138,240（82%，94,431 LUT + 18,811 ALU），Register 55,610 / 139,095（40%），BSRAM 234 / 340（69%），DSP 未新增乘法器 |
-| Gowin 布局布线 | **未执行**：按要求停在综合，未生成 bitstream；`impl/gwsynthesis/project.vg` 已是最终网表，可直接 `synth/build.tcl pnr` |
+| Gowin 布局布线 | **失败**：1 根网络未布通（CLS 92%、DSP 98%），未生成 bitstream；分析与建议见 `docs/pnr_handoff.md` |
 | Android 单元测试 | **通过**：合并 `ui/app-redesign-20261119` 后 47 项全过 |
 | Android `assembleDebug` | **通过**：debug APK 8.85 MB |
 | 上板 | **未执行**（需要实际硬件） |
@@ -74,7 +74,7 @@ App：
 - Android APK：`蓝牙模块与安卓app/app-source/android/app/build/outputs/apk/debug/app-debug.apk`
 - FPGA 最终网表：`final_20261104/impl/gwsynthesis/project.vg`
 - FPGA 综合报告：`final_20261104/impl/gwsynthesis/project_syn.rpt.html`
-- 未生成 bitstream（布线未跑）
+- 未生成 bitstream（布线失败：1 根网络未布通，见 `pnr_handoff.md`）
 
 ## 上板验证步骤（建议）
 

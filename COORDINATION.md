@@ -23,10 +23,11 @@
 ## 当前状态
 
 - 当前分支：`fix/download-slot`（基于 `feat/poly-autoplay` 的 `d4659ea`）
-- 已合并：`origin/ui/app-redesign-20261119`、`origin/ui/keymap-status-20261119`
-- 验证：59 项 JVM 单元测试全过；`assembleDebug` 通过；APK 8.87 MB
-- FPGA：当前为下载槽验证配置（无本地跟弹入口/HDMI 跟弹页）；最终配置尚未重跑综合与布线
-- 参数协议草案：`docs/bluetooth/param_control_draft.md`（待确认后再动 RTL）
+- 已合并：`ui/app-redesign-20261119`、`ui/keymap-status-20261119`、`ui/music-workflow-20261119`
+- 验证：78 项 JVM 单元测试全过；`assembleDebug` 通过；APK 8.92 MB
+- FPGA：综合通过（Logic 82%、CLS 92%、DSP 98%）；**PnR 失败，1 根网络未布通，无 bitstream**
+- 下一步：见 `final_20261104/docs/pnr_handoff.md`（建议 `VOICE_COUNT` 32→16 后重跑）
+- 参数协议：`docs/bluetooth/param_control_v1.md`（已实现并接入 App）
 - `final_20261104/docs/claude_changes.patch` 已被 git 历史取代，仅作历史参考
 
 ## 目的
