@@ -10,16 +10,19 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
     output reg result_toggle,output reg [255:0] result);
     localparam [4:0] COLLECT=0,RA=1,LA=2,RB=3,LB=4,MUL_DIRECT=5,
         MUL_CROSS=6,ROT=7,WA=8,WB=9,ADV=10,SR=11,SL=12,SM=13,SS=14,
-        PUB=15,WAIT_ACK=16,ROT_SCALE=17,LOG_LEAD=18,LOG_SHIFT=19,LOG_WRITE=20,POWER_PICK=21;
+        PUB=15,WAIT_ACK=16,ROT_SCALE=17,LOG_LEAD=18,LOG_SHIFT=19,LOG_WRITE=20,POWER_PICK=21,
+        SCAN_INIT=22,BAND_WAIT=23,BAND_BOUND=24,POWER_CMP=25;
     reg [4:0] band;
     reg frame_test;reg [3:0] frame_key;
     wire [6:0] pitch_offset=test_pitch-7'd60;
     wire [9:0] partial_upper;
     fft_partial_bins partial_bins(clk,frame_key,band,partial_upper);
-    wire [9:0] band_upper=frame_test?partial_upper:upper_bin(band);
+    reg [9:0] band_upper;
     reg [4:0] state;
     reg [3:0] stage;
     reg [9:0] count,base,offset,half,scan_index;
+    reg offset_last_q,group_last_q,stage_last_q,band_last_q,power_greater_q;
+    wire [10:0] group_end={1'b0,base}+({1'b0,half}<<1);
     reg full;
     (* ASYNC_REG = "TRUE", syn_preserve = 1 *) reg ack_meta,ack_sync;
     reg win_v1,win_v2;reg [9:0] addr1,addr2;
@@ -88,7 +91,7 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
     reg [36:0] log_shifted;
     wire [5:0] log_exponent=log_lead-6'd6;
     reg [36:0] power; // Registered magnitude sum; compare/select on the next clock.
-    wire [36:0] band_peak=(power>max_power)?power:max_power;
+    wire [36:0] band_peak=power_greater_q ? power : max_power;
     always @(posedge clk or negedge rst_n)begin
         if(!rst_n)begin
             frame_test<=0;frame_key<=0;state<=COLLECT;stage<=0;count<=0;base<=0;offset<=0;half<=1;scan_index<=1;
@@ -98,6 +101,8 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
             product_re<=0;product_im<=0;direct_re<=0;direct_im<=0;tr<=0;ti<=0;
             rotated_re<=0;rotated_im<=0;
             max_power<=0;power<=0;log_power<=0;log_lead<=0;log_shifted<=0;
+            band_upper<=2;offset_last_q<=0;group_last_q<=0;stage_last_q<=0;
+            band_last_q<=0;power_greater_q<=0;
         end else begin
             ack_meta<=ack_toggle;ack_sync<=ack_meta;
             win_v1<=accept;win_v2<=win_v1;
@@ -140,16 +145,28 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
             ROT:begin rotated_re<=rotation_re;rotated_im<=rotation_im;state<=ROT_SCALE;end
             ROT_SCALE:begin tr<=rotated_re[33:15];ti<=rotated_im[33:15];state<=WA;end
             WA:state<=WB;
-            WB:state<=ADV;
+            WB:begin
+                offset_last_q<=({1'b0,offset}+11'd1=={1'b0,half});
+                group_last_q<=group_end>=11'd1024;
+                stage_last_q<=stage==4'd9;
+                state<=ADV;
+            end
             ADV:begin
-                if(offset==half-1)begin
+                if(offset_last_q)begin
                     offset<=0;
-                    if({1'b0,base}+({1'b0,half}<<1)>=1024)begin
+                    if(group_last_q)begin
                         base<=0;
-                        if(stage==9)begin scan_index<=1;band<=0;max_power<=0;state<=SR;end
+                        if(stage_last_q)state<=SCAN_INIT;
                         else begin stage<=stage+1'b1;half<=half<<1;state<=RA;end
                     end else begin base<=base+(half<<1);state<=RA;end
                 end else begin offset<=offset+1'b1;state<=RA;end
+            end
+            SCAN_INIT:begin scan_index<=1;band<=0;max_power<=0;state<=BAND_WAIT;end
+            // Synchronous partial-bin ROM must see the NEW band before capture.
+            BAND_WAIT:state<=BAND_BOUND;
+            BAND_BOUND:begin
+                band_upper<=frame_test ? partial_upper : upper_bin(band);
+                state<=SR;
             end
             SR:state<=SL;
             SL:begin
@@ -158,9 +175,14 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
                 state<=SM;
             end
             SM:state<=SS;
-            SS:begin power<={1'b0,product_re}+{1'b0,product_im};state<=POWER_PICK;end
+            SS:begin
+                power<={1'b0,product_re}+{1'b0,product_im};
+                band_last_q<=({1'b0,scan_index}+11'd1=={1'b0,band_upper});
+                state<=POWER_CMP;
+            end
+            POWER_CMP:begin power_greater_q<=power>max_power;state<=POWER_PICK;end
             POWER_PICK:begin
-                if(scan_index==band_upper-1)begin
+                if(band_last_q)begin
                     log_power<=band_peak;max_power<=0;state<=LOG_LEAD;
                 end else begin
                     max_power<=band_peak;scan_index<=scan_index+1'b1;state<=SR;
@@ -177,7 +199,7 @@ module fft_spectrum(input wire clk,rst_n,sample_valid,
                 else result[band*8+:8]<={log_exponent[4:0],log_shifted[2:0]};
                 band<=band+1'b1;
                 if(band==31)state<=PUB;
-                else begin scan_index<=scan_index+1'b1;state<=SR;end
+                else begin scan_index<=scan_index+1'b1;state<=BAND_WAIT;end
             end
             PUB:begin result_toggle<=~result_toggle;state<=WAIT_ACK;end
             WAIT_ACK:if(ack_sync==result_toggle)begin count<=0;full<=0;state<=COLLECT;end

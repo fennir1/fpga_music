@@ -5,7 +5,10 @@
 // XM,mode (0 normal / 1 remote keys / 2 drums); XG,song,mode;
 // XS stop game; XN,slot,pitch,velocity (zero=release); XD,id,velocity;
 // XP heartbeat; XA panic+normal; XQ game snapshot. All are NEW proposed commands.
-// cmd_claim routes these away from old bt_cmd_apply; cmd_ready is backpressure.
+// cmd_claim routes these away from old bt_cmd_apply. Commands execute independently
+// of the reporter; a small reply FIFO absorbs overlap with periodic XGS frames.
+// cmd_ready reports reply capacity, not formatter idle. The reference App sends
+// one command at a time; overload beyond FIFO capacity returns XERR,2.
 // mode changes require no game running; XG only allowed in normal mode.
 module feature_hub #(
     parameter integer REMOTE_TIMEOUT_SAMPLES=48000,
@@ -85,7 +88,20 @@ module feature_hub #(
     reg [2:0] remote_slot,remote_drum_trigger;
     reg [6:0] remote_pitch,remote_velocity;
     reg [20:0] remote_drum_velocities;
-    assign cmd_ready=!tx_busy && !report_request && !game_start && !pending_reply;
+    // The UART parser produces a one-cycle command pulse and has no ready input.
+    // Never gate command execution on reporter busy: doing so drops a command
+    // whenever an unsolicited XGS frame owns the formatter.
+    // Reserve one FIFO entry for the registered command-reply stage below.
+    reg command_reply_valid;
+    reg [1:0] command_reply_kind;
+    reg [3:0] command_reply_error;
+    reg [5:0] reply_fifo [0:7];
+    reg [2:0] reply_read,reply_write;
+    reg [3:0] reply_count;
+    reg reply_overflow;
+    wire incoming_command=cmd_valid && cmd_claim && !session_claim;
+    wire execute_command=incoming_command && cmd_ready;
+    assign cmd_ready=link_connected && (reply_count<4'd7) && !reply_overflow;
     wire [7:0] gi,read_gi,count,duration;
     wire [15:0] fpt,start_tick,next_start,tick,hits,wrong,missed,combo,max_combo;
     wire [7:0] fail_streak,display_index;
@@ -168,7 +184,38 @@ module feature_hub #(
         .shift_on(shift_on),.setting(session_setting),.combo(combo),.max_combo(max_combo),
         .fail_streak(fail_streak),.page_score(page_score),
         .tx_ready(tx_ready),.tx_valid(tx_valid),.tx_data(tx_data),.busy(tx_busy));
-    wire send_session_reply=link_connected && !tx_busy && !report_request && pending_reply;
+    wire reporter_idle=link_connected && !tx_busy && !report_request;
+    wire send_session_reply=reporter_idle && pending_reply;
+    wire send_command_reply=reporter_idle && !pending_reply && (reply_count!=0);
+    wire send_overflow_reply=reporter_idle && !pending_reply &&
+                             (reply_count==0) && !command_reply_valid && reply_overflow;
+    wire [5:0] next_command_reply=reply_fifo[reply_read];
+
+    // Only metadata is queued. Notes, drum triggers, panic and heartbeat still
+    // execute on reception; they do not wait for serial status transmission.
+    // No bulk reset of the FIFO RAM; reset/connection loss invalidates pointers.
+    always @(posedge clk or negedge rst_n)begin
+        if(!rst_n)begin
+            reply_read<=0;reply_write<=0;reply_count<=0;reply_overflow<=0;
+        end else if(!link_connected)begin
+            reply_read<=0;reply_write<=0;reply_count<=0;reply_overflow<=0;
+        end else begin
+            if(command_reply_valid)begin
+                reply_fifo[reply_write]<={command_reply_kind,command_reply_error};
+                reply_write<=reply_write+3'd1;
+            end
+            if(send_command_reply)reply_read<=reply_read+3'd1;
+            case({command_reply_valid,send_command_reply})
+                2'b10:reply_count<=reply_count+4'd1;
+                2'b01:reply_count<=reply_count-4'd1;
+                default:begin end
+            endcase
+            if(send_overflow_reply)reply_overflow<=0;
+            // Out-of-contract bursts must not execute without a reply. Report
+            // one explicit overload error after draining all accepted replies.
+            if(incoming_command && !cmd_ready)reply_overflow<=1;
+        end
+    end
     reg [14:0] report_samples;
     always @(posedge clk or negedge rst_n)begin
         if(!rst_n)begin
@@ -177,7 +224,7 @@ module feature_hub #(
         end
         else begin
             connected_q<=link_connected;
-            if(report_request)begin
+            if(report_request && report_kind==2'd2)begin
                 dirty<=0;
             end
             if(send_session_reply)begin pending_reply<=0;pending_error<=0;end
@@ -203,27 +250,35 @@ module feature_hub #(
     always @(posedge clk or negedge rst_n) begin
         if(!rst_n) begin
             performance_mode<=0; report_request<=0; report_kind<=0; report_error<=0;
+            command_reply_valid<=0;command_reply_kind<=0;command_reply_error<=0;
             game_stop<=0;
             panic<=0; heartbeat<=0; remote_event<=0; remote_slot<=0;
             remote_pitch<=0; remote_velocity<=0; remote_drum_trigger<=0; remote_drum_velocities<=0;
         end else begin
-            report_request<=0; game_stop<=0; panic<=0;
-            heartbeat<=0; remote_event<=0; remote_drum_trigger<=0;
-            if(link_connected && !tx_busy && !report_request && dirty)begin
-                report_request<=1;report_kind<=2;report_error<=0;
-            end
+            report_request<=0;command_reply_valid<=0;game_stop<=0;panic<=0;
+            heartbeat<=0;remote_event<=0;remote_drum_trigger<=0;
+            // Complete the current frame, then prioritize replies over status.
+            // Suppress a new periodic frame when a reply is just being staged.
             if(send_session_reply)begin
                 report_request<=1;report_kind<=pending_error ? 1 : 0;report_error<=2;
+            end else if(send_command_reply)begin
+                report_request<=1;report_kind<=next_command_reply[5:4];
+                report_error<=next_command_reply[3:0];
+            end else if(send_overflow_reply)begin
+                report_request<=1;report_kind<=1;report_error<=2;
+            end else if(reporter_idle && dirty && !command_reply_valid &&
+                        !incoming_command && !session_reply)begin
+                report_request<=1;report_kind<=2;report_error<=0;
             end
-            if(cmd_valid && cmd_claim && !session_claim && cmd_ready) begin
-                report_request<=1; report_kind<=0; report_error<=0;
-                if(!parse_ok) begin report_kind<=1; report_error<=1; end
+            if(execute_command)begin
+                command_reply_valid<=1;command_reply_kind<=0;command_reply_error<=0;
+                if(!parse_ok) begin command_reply_kind<=1; command_reply_error<=1; end
                 else case(cmd_code)
                     C_XM: begin
-                        if(arg_count!=1 || a0<0 || a0>2) begin report_kind<=1;report_error<=1;end
+                        if(arg_count!=1 || a0<0 || a0>2) begin command_reply_kind<=1;command_reply_error<=1;end
                         else if(session_mode!=0 || game_running || test_mode ||
                                 (a0!=0 && (REMOTE_DRUM_ENABLE==0 || playback_running))) begin
-                            report_kind<=1;report_error<=2;
+                            command_reply_kind<=1;command_reply_error<=2;
                         end
                         else begin
                             performance_mode <= (REMOTE_DRUM_ENABLE != 0) ? a0[1:0] : 2'd0;
@@ -231,26 +286,26 @@ module feature_hub #(
                         end
                     end
                     C_XN: begin
-                        if(arg_count!=3 || a0<0 || a0>7 || a1<0 || a1>127 || a2<0 || a2>127) begin report_kind<=1;report_error<=1;end
-                        else if(performance_mode!=1) begin report_kind<=1;report_error<=2;end
+                        if(arg_count!=3 || a0<0 || a0>7 || a1<0 || a1>127 || a2<0 || a2>127) begin command_reply_kind<=1;command_reply_error<=1;end
+                        else if(performance_mode!=1) begin command_reply_kind<=1;command_reply_error<=2;end
                         else begin remote_event<=1;remote_slot<=a0[2:0];remote_pitch<=a1[6:0];remote_velocity<=a2[6:0];end
                     end
                     C_XD: begin
-                        if(arg_count!=2 || a0<0 || a0>2 || a1<1 || a1>127) begin report_kind<=1;report_error<=1;end
-                        else if(performance_mode!=2) begin report_kind<=1;report_error<=2;end
+                        if(arg_count!=2 || a0<0 || a0>2 || a1<1 || a1>127) begin command_reply_kind<=1;command_reply_error<=1;end
+                        else if(performance_mode!=2) begin command_reply_kind<=1;command_reply_error<=2;end
                         else begin remote_drum_trigger[a0]<=1;remote_drum_velocities[a0*7 +:7]<=a1[6:0];end
                     end
                     C_XP: begin
-                        if(arg_count!=0) begin report_kind<=1;report_error<=1;end
+                        if(arg_count!=0) begin command_reply_kind<=1;command_reply_error<=1;end
                         else heartbeat<=1;
                     end
                     C_XA: begin
-                        if(arg_count!=0) begin report_kind<=1;report_error<=1;end
+                        if(arg_count!=0) begin command_reply_kind<=1;command_reply_error<=1;end
                         else begin panic<=1;game_stop<=1;performance_mode<=0;end
                     end
                     C_XQ: begin
-                        if(arg_count!=0) begin report_kind<=1;report_error<=1;end
-                        else report_kind<=2;
+                        if(arg_count!=0) begin command_reply_kind<=1;command_reply_error<=1;end
+                        else command_reply_kind<=2;
                     end
                 endcase
             end

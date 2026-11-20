@@ -90,14 +90,21 @@ module slider_controls #(
     localparam integer COEFF_W = BEND_RANGE_Q15>0 ? $clog2(BEND_RANGE_Q15+1)+1 : 2;
     localparam integer SCALE_W = (9+COEFF_W)>16 ? 9+COEFF_W : 16;
     localparam signed [COEFF_W-1:0] RANGE_CODE = BEND_RANGE_Q15;
-    wire signed [8:0] bend_raw = $signed({2'b00,pb_setting}) - CENTER_CODE;
+    // Keep mode/freeze out of the subtract/clamp/constant-scale datapath.
+    // The public pb_setting still reports the test-mode override to the App.
+    wire signed [8:0] bend_raw = $signed({2'b00,pb_target}) - CENTER_CODE;
     wire signed [8:0] bend_dz = (bend_raw>DZ) ? bend_raw-DZ :
                                 (bend_raw < -DZ) ? bend_raw+DZ : 9'sd0;
     wire signed [8:0] bend_eff = (bend_dz>MAX_STEPS) ? MAX_STEPS :
                                  (bend_dz < -MAX_STEPS) ? -MAX_STEPS : bend_dz;
-    wire signed [SCALE_W-1:0] bend_scale = bend_eff * RANGE_CODE;
+    reg signed [8:0] bend_eff_q;
+    always @(posedge clk or negedge rst_n)begin
+        if(!rst_n)bend_eff_q<=0;
+        else bend_eff_q<=bend_eff;
+    end
+    wire signed [SCALE_W-1:0] bend_scale = bend_eff_q * RANGE_CODE;
     wire signed [SCALE_W-1:0] bend_quotient = bend_scale / 8'sd64;
-    wire signed [15:0] bend_target = freeze ? 16'sd0 : $signed(bend_quotient[15:0]);
+    wire signed [15:0] bend_target = $signed(bend_quotient[15:0]);
 
     reg signed [15:0] bend_hold;     // 滑杆 invalid 时保持的目标
     always @(posedge clk or negedge rst_n) begin

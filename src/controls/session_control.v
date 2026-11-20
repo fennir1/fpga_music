@@ -35,8 +35,11 @@ module session_control (
     reg op_valid;
     reg [3:0] op;
     reg [15:0] value;
-    wire valid_song_value=(value<={12'd0,LAST_BUILTIN_SONG}) ||
-        (value=={12'd0,DOWNLOAD_SONG} && custom_valid);
+    reg op_valid_q,command_q,syntax_error_q,rhythm_q,rhythm_valid_q;
+    reg [3:0] op_q;
+    reg [15:0] value_q;
+    wire valid_song_value=(value_q<={12'd0,LAST_BUILTIN_SONG}) ||
+        (value_q=={12'd0,DOWNLOAD_SONG} && custom_valid);
     // Normalized operations: mode/song/setting/action/page/shift.
     always @* begin
         op_valid=0;op=0;value=0;
@@ -79,6 +82,24 @@ module session_control (
             end
         end
     end
+    // Break parser command-code -> normalize -> validate -> state feedback.
+    // UART/panel transactions are separated by far more than this one clk.
+    // The public claim remains combinational for message routing.
+    always @(posedge clk or negedge rst_n)begin
+        if(!rst_n)begin
+            op_valid_q<=0;command_q<=0;syntax_error_q<=0;rhythm_q<=0;
+            rhythm_valid_q<=0;op_q<=0;value_q<=0;
+        end else if(abort)begin
+            op_valid_q<=0;command_q<=0;
+        end else begin
+            op_valid_q<=op_valid;
+            command_q<=cmd_valid && cmd_claim;
+            syntax_error_q<=!parse_ok ||
+                (cmd_code==XG ? arg_count!=2 : cmd_code==XS ? arg_count!=0 : arg_count!=1);
+            rhythm_q<=a1[0];rhythm_valid_q<=(a1==0 || a1==1);
+            if(op_valid)begin op_q<=op;value_q<=value;end
+        end
+    end
     task launch;
         begin state<=1;arm<=3;stop_pulse<=1;page_score<=(mode==1 || mode==2);changed<=1;end
     endtask
@@ -96,20 +117,19 @@ module session_control (
                (core_finished || core_fault!=0)) begin state<=3;changed<=1;end
             if(abort)begin
                 mode<=0;state<=0;page_score<=0;arm<=0;stop_pulse<=1;changed<=1;
-            end else if(op_valid) begin
-                if(cmd_valid && cmd_claim)reply<=1;
-                if(cmd_valid && cmd_claim &&
-                   (!parse_ok || (cmd_code==XG ? arg_count!=2 : cmd_code==XS ? arg_count!=0 : arg_count!=1)))
+            end else if(op_valid_q) begin
+                if(command_q)reply<=1;
+                if(command_q && syntax_error_q)
                     reply_error<=1;
-                else case(op)
-                    0:if(value>3 || locked)reply_error<=1;
-                      else begin mode<=value[1:0];state<=0;stop_pulse<=1;arm<=0;
-                          page_score<=(value==1 || value==2);changed<=1;end
+                else case(op_q)
+                    0:if(value_q>3 || locked)reply_error<=1;
+                      else begin mode<=value_q[1:0];state<=0;stop_pulse<=1;arm<=0;
+                          page_score<=(value_q==1 || value_q==2);changed<=1;end
                     1:if(locked || !valid_song_value || !(mode==1 || mode==2))reply_error<=1;
-                      else begin song<=value[3:0];state<=0;stop_pulse<=1;changed<=1;end
-                    2:if(locked || value>2 || !(mode==1 || mode==2))reply_error<=1;
-                      else begin setting<=value[1:0];changed<=1;end
-                    3:case(value)
+                      else begin song<=value_q[3:0];state<=0;stop_pulse<=1;changed<=1;end
+                    2:if(locked || value_q>2 || !(mode==1 || mode==2))reply_error<=1;
+                      else begin setting<=value_q[1:0];changed<=1;end
+                    3:case(value_q)
                         0:if(locked || mode==0 || !can_start || (song==DOWNLOAD_SONG && !custom_valid && mode!=3))reply_error<=1;
                           else launch;
                         1:if(state!=1 || arm!=0)reply_error<=1;
@@ -119,16 +139,16 @@ module session_control (
                         3:begin state<=0;stop_pulse<=1;arm<=0;changed<=1;end
                         default:reply_error<=1;
                       endcase
-                    4:if(value>1)reply_error<=1;
-                      else begin page_score<=(value!=0 && (mode==1 || mode==2));changed<=1;end
-                    5:if(value>1)reply_error<=1;
-                      else begin shift_on<=value[0];changed<=1;end
+                    4:if(value_q>1)reply_error<=1;
+                      else begin page_score<=(value_q!=0 && (mode==1 || mode==2));changed<=1;end
+                    5:if(value_q>1)reply_error<=1;
+                      else begin shift_on<=value_q[0];changed<=1;end
                     // XG legacy custom choice 3 aliases internal RAM song 8.
-                    6:if(locked || !valid_song_value || a1<0 || a1>1 || !can_start)reply_error<=1;
-                      else begin mode<=a1[0]?2:1;song<=value[3:0];state<=1;
+                    6:if(locked || !valid_song_value || !rhythm_valid_q || !can_start)reply_error<=1;
+                      else begin mode<=rhythm_q?2:1;song<=value_q[3:0];state<=1;
                           arm<=3;stop_pulse<=1;page_score<=1;changed<=1;end
-                    7:if(value>1 || (value==1 && (locked || !can_start)))reply_error<=1;
-                      else if(value==1)begin mode<=3;state<=1;page_score<=0;changed<=1;end
+                    7:if(value_q>1 || (value_q==1 && (locked || !can_start)))reply_error<=1;
+                      else if(value_q==1)begin mode<=3;state<=1;page_score<=0;changed<=1;end
                       else if(mode==3)begin state<=0;stop_pulse<=1;changed<=1;end
                     default:reply_error<=1;
                 endcase

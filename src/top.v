@@ -228,6 +228,11 @@ module top #(
     wire [2:0] adc_slider_valid;
     wire [11:0] velocity_key_gate, velocity_key_on;
     wire [83:0] velocity_key_values;
+    wire [83:0] velocity_key_values_raw;
+
+    // 坏键编号：第1个键填0，第2个键填1，……第12个键填11
+    localparam integer BAD_FSR_KEY = 9;
+    localparam [6:0] BAD_FSR_VELOCITY = 7'd60;
     wire velocity_event_valid;
     wire [11:0] velocity_capture_busy, velocity_fallback_used;
     wire [95:0] velocity_captured_samples;
@@ -305,11 +310,22 @@ module top #(
         .pressure_value(adc_pressure_value), .pressure_valid(adc_pressure_valid),
         .pressure_updated(adc_pressure_updated),
         .key_gate_out(velocity_key_gate), .key_on_out(velocity_key_on),
-        .event_valid(velocity_event_valid), .key_velocities(velocity_key_values),
+        .event_valid(velocity_event_valid), .key_velocities(velocity_key_values_raw),
         .capture_busy(velocity_capture_busy), .fallback_used(velocity_fallback_used),
         .captured_samples(velocity_captured_samples),.zero_peak(velocity_zero_peak)
     );
-
+    genvar fsr_key;
+    generate
+        for (fsr_key = 0; fsr_key < 12; fsr_key = fsr_key + 1) begin : g_fsr_fix
+            if (fsr_key == BAD_FSR_KEY) begin : g_fixed
+                assign velocity_key_values[fsr_key*7 +: 7] =
+                    BAD_FSR_VELOCITY;
+            end else begin : g_normal
+                assign velocity_key_values[fsr_key*7 +: 7] =
+                    velocity_key_values_raw[fsr_key*7 +: 7];
+            end
+        end
+    endgenerate
     wire [6:0] expression_brightness, expression_wet;
     wire signed [15:0] expression_bend_q15;
     wire expression_wet_valid, expression_wet_strobe;
@@ -544,6 +560,24 @@ module top #(
 
     // Insert after g_note_frequency's endgenerate, before u_engine.
     wire [VOICE_COUNT*32-1:0] voice_freq_words_bent;
+    // Register the effective bend BEFORE the per-voice multiply/add path.
+    // One preserved local copy per eight voices limits control-data fanout
+    // without adding a wide product pipeline to every voice.
+    localparam integer BEND_GROUP_VOICES=8;
+    localparam integer BEND_GROUPS=(VOICE_COUNT+BEND_GROUP_VOICES-1)/BEND_GROUP_VOICES;
+    wire [BEND_GROUPS*16-1:0] bend_group_values;
+    genvar bend_group_index;
+    generate
+        for(bend_group_index=0;bend_group_index<BEND_GROUPS;
+            bend_group_index=bend_group_index+1)begin : g_bend_control
+            reg signed [15:0] bend_local /* synthesis syn_preserve=1 */;
+            always @(posedge sys_clk or negedge audio_rst_n)begin
+                if(!audio_rst_n)bend_local<=0;
+                else bend_local<=test_freeze ? 16'sd0 : expression_bend_q15;
+            end
+            assign bend_group_values[bend_group_index*16 +:16]=bend_local;
+        end
+    endgenerate
     genvar bend_voice_index;
     generate
         for (bend_voice_index=0; bend_voice_index<VOICE_COUNT;
@@ -551,7 +585,7 @@ module top #(
             bend_freq_word u_bend (
                 .clk(sys_clk), .rst_n(audio_rst_n),
                 .base_freq_word(voice_freq_words[bend_voice_index*32 +:32]),
-                .bend_q15(test_freeze ? 16'sd0 : expression_bend_q15),
+                .bend_q15(bend_group_values[(bend_voice_index/BEND_GROUP_VOICES)*16 +:16]),
                 .bent_freq_word(voice_freq_words_bent[bend_voice_index*32 +:32])
             );
         end
