@@ -6,7 +6,7 @@
 
 手指触碰前排的 12 个自制琴键，FPGA 便实时合成琴声。轻按和重按决定起音力度，拨动滑杆可以改变音高，从钢琴切换到吉他时，还能在 HDMI 屏上看到两种音色的频谱差异。练习时可跟随键位灯弹奏，也可以通过蓝牙用安卓 App 传送曲谱或远程演奏。
 
-**决赛版本** · [FPGA 工程](https://github.com/fennir1/fpga_music/blob/dfc4d8b5de5f9c28542045bd92ea88512202e656/fpga_project_1.gprj) · [安卓 App](https://github.com/fennir1/fpga_music/tree/8fe8ef2a391b166eaa90d5f1479998b485fb378d/蓝牙模块与安卓app/app-source/android)
+**决赛版本** · [FPGA 工程](fpga/fpga_project_1.gprj) · [安卓 App](android/)
 
 ![无弦之琴整机，前排是触摸琴键，中部是按钮、LCD 和滑杆，后方是 HDMI 显示屏](docs/images/instrument.jpg)
 
@@ -35,13 +35,16 @@
 2. **分配声部并生成音色。** 合成引擎分为 8 个并行组，每组轮流计算 4 个声部。方波和三角波直接生成，木琴、钢琴、管风琴和自定义音色通过叠加分音合成，吉他音色则用 Karplus–Strong 模型模拟拨弦。
 3. **处理效果并输出。** 各声部混音后可加入颤音，以及延迟、混响或合唱效果。演奏者可以用滑杆调节原声与效果声的比例，最终由 PT8211 DAC 输出 48 kHz、16 bit 立体声。
 
-## 决赛版本与工程入口
+## 工程与目录
 
-下表链接到决赛现场使用的两个提交。复现 FPGA 工程和安卓 App 时，分别检出对应版本。
+下载或克隆一次本仓库的 `main` 分支即可打开两个决赛工程。下表的提交链接保留了各自的现场版本。
 
-| 工程 | 分支与提交 | 打开方式 |
+| 工程 | 在本仓库中打开 | 决赛原始提交 |
 | --- | --- | --- |
-| FPGA 合成器 | `fpga_music` · `dfc4d8b5` | 使用高云云源软件（GOWIN EDA）打开 [fpga_project_1.gprj](https://github.com/fennir1/fpga_music/blob/dfc4d8b5de5f9c28542045bd92ea88512202e656/fpga_project_1.gprj) |
-| 安卓蓝牙 App | `fix/piano-fullscreen-20261119` · `8fe8ef2a` | 使用 Android Studio 打开 [android 工程目录](https://github.com/fennir1/fpga_music/tree/8fe8ef2a391b166eaa90d5f1479998b485fb378d/蓝牙模块与安卓app/app-source/android) |
+| FPGA 合成器 | 用 GOWIN EDA 打开 [fpga/fpga_project_1.gprj](fpga/fpga_project_1.gprj) | [`dfc4d8b5`](https://github.com/fennir1/fpga_music/commit/dfc4d8b5de5f9c28542045bd92ea88512202e656) |
+| 安卓蓝牙 App | 用 Android Studio 打开 [android/](android/) | [`8fe8ef2a`](https://github.com/fennir1/fpga_music/commit/8fe8ef2a391b166eaa90d5f1479998b485fb378d) |
 
-[完整技术文档（PDF）](docs/technical-report.pdf) · [硬件原理图](docs/原理图.pdf) · [底板图](docs/底板图.pdf) · [蓝牙协议](docs/bluetooth/bt_protocol.md)
+- [experiments/hc05/](experiments/hc05/) 是早期 HC-05 独立串口实验，可用于验证收发与引脚配置。
+- [archive/early-rtl/](archive/early-rtl/) 保存原先散放在根目录的早期音频、输入控制和外设 RTL。[fpga_music/](fpga_music/) 保留开发阶段的集成工程、仿真和曲谱工具所用目录。
+
+[完整技术文档（PDF）](docs/technical-report.pdf) · [硬件原理图](docs/原理图.pdf) · [底板图](docs/底板图.pdf) · [蓝牙基础协议](docs/bluetooth/bt_protocol.md) · 决赛蓝牙实现（[FPGA 命令处理](fpga/src/bt/bt_cmd_apply.v) / [安卓解析](android/app/src/main/java/com/wuxianqin/app/Protocol.kt)）

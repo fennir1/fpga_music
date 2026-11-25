@@ -6,7 +6,7 @@ Tongji University’s team 咋又不响了 won a **national third prize** in the
 
 Touch any of the 12 copper keys to play a note, or press several to play a chord. The force of the initial press sets the note’s attack level. Move a slider to bend the pitch, switch from piano to guitar, and watch the spectrum change on the HDMI display. The key LEDs guide practice, and a companion Android app lets you send scores to the instrument or play from your phone over Bluetooth.
 
-**Finals build** · [FPGA project](https://github.com/fennir1/fpga_music/blob/dfc4d8b5de5f9c28542045bd92ea88512202e656/fpga_project_1.gprj) · [Android app](https://github.com/fennir1/fpga_music/tree/8fe8ef2a391b166eaa90d5f1479998b485fb378d/蓝牙模块与安卓app/app-source/android)
+**Finals build** · [FPGA project](fpga/fpga_project_1.gprj) · [Android app](android/)
 
 ![The instrument on a workbench, with copper touch keys at the front, sliders and a small LCD in the middle, and an HDMI display at the back.](docs/images/instrument.jpg)
 
@@ -35,13 +35,16 @@ A Gowin GW5AST FPGA on a Tang Mega 138K NEO Dock handles synthesis, mixing and e
 2. **Generate each voice.** Eight engines run in parallel, each time-sharing four voices. Square and triangle waves are generated directly. Additive synthesis produces the xylophone, piano, organ and user-adjustable timbres. A Karplus–Strong string model produces the plucked guitar tone.
 3. **Mix and output.** The voices are mixed and can be processed with vibrato and a selectable stereo effect. A slider sets the wet/dry mix before the samples reach the PT8211 DAC.
 
-## Finals project files
+## Projects and directories
 
-These links point to the exact revisions used in the finals demonstration.
+A single checkout of `main` contains both finals projects. The commit links identify the original revisions used in the demonstration.
 
-| Project | Branch and commit | Open with |
+| Project | Open in this checkout | Original finals commit |
 | --- | --- | --- |
-| FPGA synthesizer | `fpga_music` · `dfc4d8b5` | Open [fpga_project_1.gprj](https://github.com/fennir1/fpga_music/blob/dfc4d8b5de5f9c28542045bd92ea88512202e656/fpga_project_1.gprj) in GOWIN EDA. |
-| Android app | `fix/piano-fullscreen-20261119` · `8fe8ef2a` | Open the [android project directory](https://github.com/fennir1/fpga_music/tree/8fe8ef2a391b166eaa90d5f1479998b485fb378d/蓝牙模块与安卓app/app-source/android) in Android Studio. |
+| FPGA synthesizer | Open [fpga/fpga_project_1.gprj](fpga/fpga_project_1.gprj) in GOWIN EDA. | [`dfc4d8b5`](https://github.com/fennir1/fpga_music/commit/dfc4d8b5de5f9c28542045bd92ea88512202e656) |
+| Android app | Open [android/](android/) in Android Studio. | [`8fe8ef2a`](https://github.com/fennir1/fpga_music/commit/8fe8ef2a391b166eaa90d5f1479998b485fb378d) |
 
-[Technical report (Chinese, PDF)](docs/technical-report.pdf) · [Hardware schematic](docs/原理图.pdf) · [Baseboard drawing](docs/底板图.pdf) · [Bluetooth protocol (Chinese)](docs/bluetooth/bt_protocol.md)
+- [experiments/hc05/](experiments/hc05/) contains the early standalone HC-05 serial test project and pin constraints.
+- [archive/early-rtl/](archive/early-rtl/) preserves the earlier audio, input and peripheral modules formerly at the repository root. [fpga_music/](fpga_music/) contains the development-stage integration sources, simulations and directories used by the score tools.
+
+[Technical report (Chinese, PDF)](docs/technical-report.pdf) · [Hardware schematic](docs/原理图.pdf) · [Baseboard drawing](docs/底板图.pdf) · [Base Bluetooth protocol (Chinese)](docs/bluetooth/bt_protocol.md) · Finals Bluetooth implementation ([FPGA command handler](fpga/src/bt/bt_cmd_apply.v) / [Android parser](android/app/src/main/java/com/wuxianqin/app/Protocol.kt))

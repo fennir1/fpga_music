@@ -32,3 +32,9 @@ hdmi_view/build/
 # ---- fpga_music 整机综合产物（run_syn.tcl 要上传，工程目录不要）----
 fpga_music/synth/prj/
 fpga_music/synth/*.log
+
+# Gowin build outputs and per-user project settings
+/fpga/impl/
+/fpga/*.gprj.user
+/experiments/hc05/impl/
+/experiments/hc05/*.gprj.user
